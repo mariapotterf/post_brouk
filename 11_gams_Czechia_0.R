@@ -2508,6 +2508,386 @@ options(warn = 1)
 # aic_check_rich_k4 %>% select(model, AIC, delta_AIC, warning_msg)
 
 
+# AIC models comparison once more
+
+# START AIC
+
+# ── helper: add plot coordinates to a data frame ────────────────────────────────
+add_xy <- function(d) {
+  if (all(c("x", "y") %in% names(d))) return(d)
+  d %>%
+    mutate(.plot_key = as.character(plot_id)) %>%
+    left_join(plot_coords %>% transmute(.plot_key = as.character(plot_id), x, y),
+              by = ".plot_key") %>%
+    select(-.plot_key)
+
+}
+
+
+# replace terms for binomial model
+share_args <- list(planting_term = "planting_intensity", 
+                   browsing_term = "anti_browsing_intensity",
+                   fixed_terms = "year_f", 
+                   scale_label = "plot")
+
+# ── helper: one ML fit, keeping warnings ────────────────────────────────────────
+fit_one_ml <- function(formula_obj, data, family) {
+  warning_collected <- character(0)
+  fit <- withCallingHandlers(
+    mgcv::gam(formula_obj, data = data, family = family, method = "ML"),
+    warning = function(w) {
+      warning_collected <<- c(warning_collected, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+  list(fit = fit, warning_msg = paste(unique(warning_collected), collapse = " | "))
+}
+
+# calculate r2 fixed (remove spatial smooth and random effect of plots)
+get_r2_fixed <- function(fit) {
+  smooth_labels <- vapply(fit$smooth, function(s) s$label, character(1))
+  excluded      <- intersect(c("s(plot_id)", "s(x,y)"), smooth_labels)
+  pred <- tryCatch(as.numeric(predict(fit, type = "response", exclude = excluded)),
+                   error = function(e) rep(NA_real_, length(fit$y)))
+  suppressWarnings(cor(fit$y, pred)^2)
+}
+
+# ── generic management-structure comparison (cross-scale and plot level) ────────
+compare_mng_structure <- function(response, data, family,
+                                  planting_term, browsing_term,
+                                  fixed_terms,                 # e.g. c("year_f", "level")
+                                  k_tsd = NULL,                # NULL = linear time term
+                                  spatial = FALSE, k_spatial = 20,
+                                  scale_label = NA_character_) {
+  
+  if (spatial) data <- add_xy(data)
+  
+  time_part    <- if (is.null(k_tsd)) "time_snc_full_disturbance"
+  else paste0("s(time_snc_full_disturbance, k = ", k_tsd, ")")
+  spatial_part <- if (spatial) paste0("s(x, y, bs = 'tp', k = ", k_spatial, ")") else NULL
+  rhs_base     <- c(fixed_terms, time_part, "s(plot_id, bs = 're')", spatial_part)
+  
+  mng_terms <- list(
+    none        = character(0),
+    plant_only  = planting_term,
+    browse_only = browsing_term,
+    both        = c(planting_term, browsing_term),
+    interaction = paste(planting_term, browsing_term, sep = " * ")
+  )
+  
+  fits <- purrr::map(mng_terms, function(tt) {
+    f <- stats::as.formula(paste(response, "~", paste(c(rhs_base, tt), collapse = " + ")))
+    fit_one_ml(f, data, family)
+  })
+  
+  get_ll <- function(nm) as.numeric(logLik(fits[[nm]]$fit))
+  get_df <- function(nm) attr(logLik(fits[[nm]]$fit), "df")
+  
+  
+  aic_table <- tibble::tibble(
+    response    = response,
+    scale       = scale_label,
+    spatial     = spatial,
+    model       = names(fits),
+    planting    = names(fits) %in% c("plant_only", "both", "interaction"),
+    browsing    = names(fits) %in% c("browse_only", "both", "interaction"),
+    interaction = names(fits) == "interaction",
+    n_obs       = nrow(fits$both$fit$model),
+    df          = purrr::map_dbl(names(fits), get_df),
+    logLik      = purrr::map_dbl(names(fits), get_ll),
+    AIC         = purrr::map_dbl(fits, ~ AIC(.x$fit)),
+    dev_expl    = purrr::map_dbl(fits, ~ summary(.x$fit)$dev.expl),
+    r2_adj      = purrr::map_dbl(fits, ~ summary(.x$fit)$r.sq),
+    r2_fixed    = purrr::map_dbl(fits, ~ get_r2_fixed(.x$fit)),
+    warning_msg = purrr::map_chr(fits, "warning_msg")
+  ) %>%
+    mutate(delta_AIC     = AIC - min(AIC),
+           akaike_weight = exp(-0.5 * delta_AIC) / sum(exp(-0.5 * delta_AIC)),
+           within_2      = delta_AIC < 2) %>%
+    arrange(AIC) %>%
+    mutate(selected = model == (filter(., within_2) %>% arrange(df, AIC) %>% slice(1) %>% pull(model)))
+  
+  
+  lrt <- function(big, small, label) {
+    chisq <- 2 * (get_ll(big) - get_ll(small))
+    ddf   <- get_df(big) - get_df(small)
+    tibble::tibble(response = response, scale = scale_label, spatial = spatial,
+                   test = label, chisq = chisq, df_diff = ddf,
+                   p_value = if (ddf > 0) pchisq(max(chisq, 0), ddf, lower.tail = FALSE) else NA_real_)
+  }
+  lrt_table <- dplyr::bind_rows(
+    lrt("both", "browse_only", "planting added to browsing"),
+    lrt("both", "plant_only",  "browsing added to planting"),
+    lrt("interaction", "both", "interaction added to additive")
+  )
+  
+  list(aic = aic_table, lrt = lrt_table)
+}
+
+# ── run all seven responses, without and with the spatial smooth ────────────────
+cross_args <- list(planting_term = "planting_pred", browsing_term = "browsing_pred",
+                   fixed_terms = c("year_f", "level"), scale_label = "cross-scale")
+plot_args  <- list(planting_term = "planting_intensity", browsing_term = "anti_browsing_intensity",
+                   scale_label = "plot")
+
+aic_specs <- list(
+  c(list(response = "mean_hgt",          data = both_levels_crossscale %>% filter(mean_hgt < 6),
+         family = tw(link = "log"), k_tsd = 4), cross_args),
+  c(list(response = "cv_hgt_pos",        data = both_levels_crossscale,
+         family = tw(link = "log"), k_tsd = 7), cross_args),
+  c(list(response = "effective_numbers", data = both_levels_crossscale,
+         family = tw(link = "log"), k_tsd = 3), cross_args),
+  c(list(response = "sp_richness",       data = both_levels_crossscale,
+         family = nb(link = "log"), k_tsd = 7), cross_args),
+  c(list(response = "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)",
+         data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4), share_args),
+  c(list(response = "cbind(stems_spruce, total_stems - stems_spruce)",
+         data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4), share_args),
+  # c(list(response = "share_more_tolerant_adj", data = share_more_tolerant_plot,
+  #        family = betar(), k_tsd = 4, fixed_terms = "year_f"), plot_args),
+  # c(list(response = "spruce_share_adj",  data = spruce_share_plot,
+  #        family = betar(), k_tsd = 4, fixed_terms = "year_f"), plot_args),
+  c(list(response = "beta_bray_clamped", data = df_beta_bray_model,
+         family = betar(), k_tsd = NULL,
+         fixed_terms = c("year_f", "n_subplots_nonempty")), plot_args)
+)
+
+aic_runs <- purrr::map(c(FALSE, TRUE), function(use_spatial) {
+  purrr::map(aic_specs, function(spec) do.call(compare_mng_structure, c(spec, list(spatial = use_spatial))))
+}) %>% purrr::flatten()
+
+aic_structure_table <- purrr::map_dfr(aic_runs, "aic")
+lrt_structure_table <- purrr::map_dfr(aic_runs, "lrt")
+
+# any fit warnings?
+aic_structure_table %>% filter(warning_msg != "") %>% select(response, spatial, model, warning_msg)
+
+
+# QAIC for the binomial share models (c_hat from the quasibinomial fits)
+c_hat_lookup <- c(
+  "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)" = m_tolerant_binom$scale,
+  "cbind(stems_spruce, total_stems - stems_spruce)"               = m_spruce_binom$scale
+)
+
+# adjust quasibinomial AIC for binomial models
+aic_structure_table <- aic_structure_table %>%
+  mutate(c_hat = unname(c_hat_lookup[response]),
+         AIC   = if_else(!is.na(c_hat), -2 * logLik / c_hat + 2 * df, AIC)) %>%
+  group_by(response, spatial) %>%
+  mutate(delta_AIC     = AIC - min(AIC),
+         akaike_weight = exp(-0.5 * delta_AIC) / sum(exp(-0.5 * delta_AIC)),
+         within_2      = delta_AIC < 2) %>%
+  ungroup() %>%
+  select(-selected) %>%
+  mutate(response = case_when(
+    response == "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)" ~ "tolerant_share_binom",
+    response == "cbind(stems_spruce, total_stems - stems_spruce)"               ~ "spruce_share_binom",
+    TRUE ~ response))
+
+
+aic_structure_table %>%
+  filter(model %in% c("none", "both")) %>%
+  select(response, spatial, model, dev_expl, r2_adj, r2_fixed) %>%
+  arrange(response, spatial, model) |> 
+  print(n = 30)
+
+
+
+# ── compact tables for the supplement ───────────────────────────────────────────
+aic_structure_supp <- aic_structure_table %>%
+  filter(spatial) %>%
+  transmute(
+    Response       = response,
+   # Scale          = scale,
+ #   Model          = model,
+    Planting       = if_else(planting, "\u2713", ""),
+    Browsing       = if_else(browsing, "\u2713", ""),
+    Interaction    = if_else(interaction, "\u2713", ""),
+    df             = round(df, 1),
+    logLik         = round(logLik, 1),
+    `AIC / QAIC` = round(AIC, 1),
+    `Delta AIC`    = round(delta_AIC, 2),
+    `Akaike weight` = round(akaike_weight, 2),
+    `Deviance expl.` = round(dev_expl, 2),
+    `R2 adj.`      = round(r2_adj, 2),
+    `R2 fixed only` = round(r2_fixed, 2)#,
+   # Selected       = if_else(selected, "\u2713", "")
+  ) %>%
+  arrange(Response, `Delta AIC`)
+print(aic_structure_supp, n = Inf)
+
+sjPlot::tab_df(aic_structure_supp,
+               title    = "Comparison of management structures (planting, browsing protection) per response",
+               footnote = "All models: year, time since disturbance (smooth), plot random intercept and spatial smooth of coordinates; level (subplot/plot) in cross-scale models. ML fits. QAIC (c-hat from quasibinomial fits) is used for the binomial share models. R2 fixed only excludes the plot random effect and spatial smooth.",
+               file     = "outTable/aic_management_structure.doc")
+
+print(aic_structure_wide, n = Inf)
+
+#dir.create("outTable", showWarnings = FALSE)
+write.csv(aic_structure_table, "outTable/aic_management_structure_all.csv", row.names = FALSE)
+write.csv(lrt_structure_table, "outTable/lrt_management_structure_all.csv", row.names = FALSE)
+
+
+
+# random-effect standard deviations (is plot variance estimated well away from 0?)
+purrr::iwalk(fin.models.all_spatial, function(m, nm) {
+  cat("\n", nm, "\n"); print(mgcv::gam.vcomp(m))
+})
+
+# observations per plot in each modelling dataset
+purrr::map(list(spruce = spruce_share_plot, tolerant = share_more_tolerant_plot,
+                bray = df_beta_bray_model),
+           ~ table(table(.x$plot_id)))
+
+
+### plot level only AIC ------------------------------------------------------------
+
+# ── plot-level only ─────────────────────────────────────────────────────────────
+plot_args <- list(planting_term = "planting_intensity", browsing_term = "anti_browsing_intensity",
+                  scale_label = "plot")
+plot_args_fixed_year <- c(plot_args, list(fixed_terms = "year_f"))
+
+aic_specs_plot <- list(
+  c(list(response = "mean_hgt",          data = plot_df_cz %>% filter(mean_hgt < 6),
+         family = tw(link = "log"), k_tsd = 4), plot_args_fixed_year),
+  c(list(response = "cv_hgt_pos",        data = plot_df_cz,
+         family = tw(link = "log"), k_tsd = 7), plot_args_fixed_year),
+  c(list(response = "effective_numbers", data = plot_df_cz,
+         family = tw(link = "log"), k_tsd = 3), plot_args_fixed_year),
+  c(list(response = "sp_richness",       data = plot_df_cz,
+         family = poisson(link = "log"), k_tsd = 7), plot_args_fixed_year),
+  c(list(response = "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)",
+         data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4),
+    c(plot_args, list(fixed_terms = "year_f"))),
+  c(list(response = "cbind(stems_spruce, total_stems - stems_spruce)",
+         data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4),
+    c(plot_args, list(fixed_terms = "year_f"))),
+  c(list(response = "beta_bray_clamped", data = df_beta_bray_model,
+         family = betar(), k_tsd = NULL,
+         fixed_terms = c("year_f", "n_subplots_nonempty")), plot_args)
+)
+
+aic_runs_plot <- purrr::map(c(FALSE, TRUE), function(use_spatial) {
+  purrr::map(aic_specs_plot, function(spec)
+    do.call(compare_mng_structure, c(spec, list(spatial = use_spatial))))
+}) %>% purrr::flatten()
+
+aic_structure_table_plot <- purrr::map_dfr(aic_runs_plot, "aic")
+lrt_structure_table_plot <- purrr::map_dfr(aic_runs_plot, "lrt")
+
+# QAIC for the binomial share models
+c_hat_lookup <- c(
+  "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)" = m_tolerant_binom$scale,
+  "cbind(stems_spruce, total_stems - stems_spruce)"               = m_spruce_binom$scale
+)
+
+aic_structure_table_plot <- aic_structure_table_plot %>%
+  mutate(c_hat = unname(c_hat_lookup[response]),
+         AIC   = if_else(!is.na(c_hat), -2 * logLik / c_hat + 2 * df, AIC)) %>%
+  group_by(response, spatial) %>%
+  mutate(delta_AIC     = AIC - min(AIC),
+         akaike_weight = exp(-0.5 * delta_AIC) / sum(exp(-0.5 * delta_AIC)),
+         within_2      = delta_AIC < 2) %>%
+  ungroup() %>%
+  select(-selected) %>%
+  mutate(response = case_when(
+    response == "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)" ~ "tolerant_share_binom",
+    response == "cbind(stems_spruce, total_stems - stems_spruce)"               ~ "spruce_share_binom",
+    TRUE ~ response))
+
+# fit warnings and sample sizes (n_obs should be ~333 or fewer, not ~2000)
+aic_structure_table_plot %>% filter(warning_msg != "") %>% select(response, spatial, model, warning_msg)
+aic_structure_table_plot %>% distinct(response, spatial, n_obs) %>% print(n = Inf)
+
+# supplement table
+aic_structure_supp_plot <- aic_structure_table_plot %>%
+  filter(spatial) %>%
+  transmute(
+    Response         = response,
+    n                = n_obs,
+    Planting         = if_else(planting, "\u2713", ""),
+    Browsing         = if_else(browsing, "\u2713", ""),
+    Interaction      = if_else(interaction, "\u2713", ""),
+    df               = round(df, 1),
+    logLik           = round(logLik, 1),
+    `AIC / QAIC`     = round(AIC, 1),
+    `Delta AIC`      = round(delta_AIC, 2),
+    `Akaike weight`  = round(akaike_weight, 2),
+    `Deviance expl.` = round(dev_expl, 2),
+    `R2 adj.`        = round(r2_adj, 2),
+    `R2 fixed only`  = round(r2_fixed, 2)
+  ) %>%
+  arrange(Response, `Delta AIC`)
+print(aic_structure_supp_plot, n = Inf)
+
+sjPlot::tab_df(aic_structure_supp_plot,
+               title    = "Comparison of management structures (planting, browsing protection) per response, plot level",
+               footnote = "All models: year, time since disturbance (smooth), plot random intercept and spatial smooth of coordinates. ML fits. QAIC (c-hat from quasibinomial fits) is used for the binomial share models. R2 fixed only excludes the plot random effect and spatial smooth.",
+               file     = "outTable/aic_management_structure_plot.doc")
+
+
+# Plot level AIC only END !!! 
+
+
+
+
+
+
+
+
+
+# test binomial counts - to have the number of stems, instead of just share of stems? (in share, we are missing the counts)
+
+df_share_counts <- func_stems_base_all %>%
+  filter(total_stems > 0) %>%
+  mutate(plot_id = factor(plot), year_f = factor(year),
+         stems_spruce        = Norway_spruce,
+         stems_more_tolerant = more_drought_tolerant + intermediate) %>%
+  left_join(both_levels_cz %>% filter(level == "plot") %>%
+              select(plot_id, year, planting_intensity, anti_browsing_intensity) %>% distinct(),
+            by = c("plot_id", "year")) %>%
+  add_xy()
+
+fit_share_binomial <- function(stems_col, k_tsd = 4) {
+  f <- as.formula(paste0("cbind(", stems_col, ", total_stems - ", stems_col, ") ~ ",
+                         "planting_intensity + anti_browsing_intensity + s(time_snc_full_disturbance, k = ", k_tsd, ") + ",
+                         "year_f + s(plot_id, bs = 're') + s(x, y, bs = 'tp', k = 20)"))
+  do.call(mgcv::gam, list(formula = f, data = df_share_counts,
+                          family = quasibinomial(), method = "REML"))
+}
+m_spruce_binom   <- fit_share_binomial("stems_spruce")
+m_tolerant_binom <- fit_share_binomial("stems_more_tolerant")
+
+summary(m_spruce_binom)
+summary(m_tolerant_binom)
+
+
+appraise(m_spruce_binom)
+appraise(m_tolerant_binom)
+
+
+broom::tidy(m_spruce_binom,   parametric = TRUE)
+broom::tidy(m_tolerant_binom, parametric = TRUE)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 ### Refit GAMs with cross-scale management predictors  ---------------------------
 gam_mean_hgt_cross <- gam(
@@ -2857,8 +3237,41 @@ emmeans(fin.models.all_spatial$rich,
   as.data.frame() %>%
   select(planting_pred, browsing_pred, response, lower.CL, upper.CL)
 
+# check agian the correlation between planting and browing protection
+m_spruce_planting_alone <- update(models_with_spatial$spruce, . ~ . - anti_browsing_intensity)
+m_spruce_browsing_alone <- update(models_with_spatial$spruce, . ~ . - planting_intensity)
+broom::tidy(m_spruce_planting_alone, parametric = TRUE) %>% filter(term == "planting_intensity")
+broom::tidy(m_spruce_browsing_alone, parametric = TRUE) %>% filter(term == "anti_browsing_intensity")
+
+# ok, so my results hold only if two petrics are considered at the same time (additive),
+# if i run ionly isiolated effects (only plnting, only briowsing, then together), the effect of planting does not hold
+
+df_spruce_cells <- spruce_share_plot %>%
+  mutate(planted   = if_else(planting_intensity > 0.5, "planted", "not planted"),
+         protected = if_else(anti_browsing_intensity > 0.5, "protected", "not protected")) %>%
+  group_by(planted, protected) %>%
+  summarise(n_plots = n(), mean_spruce_share = mean(spruce_share_adj, na.rm = TRUE), .groups = "drop")
+df_spruce_cells
 
 
+# i have different number of plots per treatment -planting Y/N, protection Y/N 
+# > df_spruce_cells
+# # A tibble: 4 × 4
+# planted     protected     n_plots mean_spruce_share
+# <chr>       <chr>           <int>             <dbl>
+#   1 not planted not protected     119             0.290
+# 2 not planted protected          10             0.140
+# 3 planted     not protected      66             0.350
+# 4 planted     protected         133             0.240
+
+
+spruce_cells_tests <- list(
+  planting_unprotected = wilcox.test(spruce_share_adj ~ I(planting_intensity > 0.5),
+                                     data = spruce_share_plot %>% filter(anti_browsing_intensity <= 0.5)),
+  protection_planted   = wilcox.test(spruce_share_adj ~ I(anti_browsing_intensity > 0.5),
+                                     data = spruce_share_plot %>% filter(planting_intensity > 0.5))
+)
+spruce_cells_tests
 
 # final plots ----------------------------
 
@@ -3279,38 +3692,6 @@ ggsave("outFigsCZ/p_pairs_two_rows.png", p_pairs_two_rows,
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # does browsing protection correlate with lower spruce density
 # or just lower spruce SHARE (because other species increase)?
 both_levels_cz %>%
@@ -3428,9 +3809,6 @@ write.csv(final_coefs, "outModel/final_gam_coefficients_spatial.csv", row.names 
 # figure later without rerunning today's checks
 saveRDS(plot_coords, "outModel/plot_coords.rds")
 
-
-# add the cluster-adjusted models to the same export bundle
-saveRDS(models_with_cluster, "outModel/final_gam_models_with_cluster.rds")
 
 # and the comparison table you already built, so it's available without
 # needing both model lists loaded just to see the numbers
