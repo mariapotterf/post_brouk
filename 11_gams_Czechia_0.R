@@ -2491,28 +2491,10 @@ aic_beta
 aic_beta_bray
 # 
 
-# check where warnings occur? check one by ones one by one
-options(warn = 1)
-# aic_check_hgt  <- compare_mng_aic("mean_hgt", 
-#                                   both_levels_crossscale %>% filter(mean_hgt < 6), tw(link = "log"), k_tsd = 4)
-# aic_check_cv   <- compare_mng_aic("cv_hgt_pos", 
-#                                   both_levels_crossscale, tw(link = "log"), k_tsd = 7)
-# aic_check_eff  <- compare_mng_aic("effective_numbers", both_levels_crossscale, tw(link = "log"), k_tsd = 3)
-# aic_check_rich <- compare_mng_aic("sp_richness", both_levels_crossscale, nb(link = "log"), k_tsd = 7)
-# 
-# # richness is running into issues - check to lower teh k value
-# aic_check_rich_k7 <- compare_mng_aic("sp_richness", both_levels_crossscale, nb(link = "log"), k_tsd = 7)
-# aic_check_rich_k4 <- compare_mng_aic("sp_richness", both_levels_crossscale, nb(link = "log"), k_tsd = 4)
-# 
-# aic_check_rich_k7 %>% select(model, AIC, delta_AIC, warning_msg)
-# aic_check_rich_k4 %>% select(model, AIC, delta_AIC, warning_msg)
 
+# Run AIC across all models, for cross scale and only plot level
 
-# AIC models comparison once more
-
-# START AIC
-
-# ── helper: add plot coordinates to a data frame ────────────────────────────────
+# ── helper: add plot coordinates to a data frame
 add_xy <- function(d) {
   if (all(c("x", "y") %in% names(d))) return(d)
   d %>%
@@ -2523,14 +2505,13 @@ add_xy <- function(d) {
 
 }
 
-
 # replace terms for binomial model
 share_args <- list(planting_term = "planting_intensity", 
                    browsing_term = "anti_browsing_intensity",
                    fixed_terms = "year_f", 
                    scale_label = "plot")
 
-# ── helper: one ML fit, keeping warnings ────────────────────────────────────────
+# ── helper: one ML fit, keeping warnings 
 fit_one_ml <- function(formula_obj, data, family) {
   warning_collected <- character(0)
   fit <- withCallingHandlers(
@@ -2551,7 +2532,7 @@ get_r2_fixed <- function(fit) {
   suppressWarnings(cor(fit$y, pred)^2)
 }
 
-# ── generic management-structure comparison (cross-scale and plot level) ────────
+# ── generic management-structure comparison (cross-scale and plot level) 
 compare_mng_structure <- function(response, data, family,
                                   planting_term, browsing_term,
                                   fixed_terms,                 # e.g. c("year_f", "level")
@@ -2623,7 +2604,7 @@ compare_mng_structure <- function(response, data, family,
   list(aic = aic_table, lrt = lrt_table)
 }
 
-# ── run all seven responses, without and with the spatial smooth ────────────────
+# ── run all seven responses, without and with the spatial smooth 
 cross_args <- list(planting_term = "planting_pred", browsing_term = "browsing_pred",
                    fixed_terms = c("year_f", "level"), scale_label = "cross-scale")
 plot_args  <- list(planting_term = "planting_intensity", browsing_term = "anti_browsing_intensity",
@@ -2739,93 +2720,6 @@ purrr::map(list(spruce = spruce_share_plot, tolerant = share_more_tolerant_plot,
            ~ table(table(.x$plot_id)))
 
 
-### plot level only AIC ------------------------------------------------------------
-
-# ── plot-level only ─────────────────────────────────────────────────────────────
-plot_args <- list(planting_term = "planting_intensity", browsing_term = "anti_browsing_intensity",
-                  scale_label = "plot")
-plot_args_fixed_year <- c(plot_args, list(fixed_terms = "year_f"))
-
-aic_specs_plot <- list(
-  c(list(response = "mean_hgt",          data = plot_df_cz %>% filter(mean_hgt < 6),
-         family = tw(link = "log"), k_tsd = 4), plot_args_fixed_year),
-  c(list(response = "cv_hgt_pos",        data = plot_df_cz,
-         family = tw(link = "log"), k_tsd = 7), plot_args_fixed_year),
-  c(list(response = "effective_numbers", data = plot_df_cz,
-         family = tw(link = "log"), k_tsd = 3), plot_args_fixed_year),
-  c(list(response = "sp_richness",       data = plot_df_cz,
-         family = poisson(link = "log"), k_tsd = 7), plot_args_fixed_year),
-  c(list(response = "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)",
-         data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4),
-    c(plot_args, list(fixed_terms = "year_f"))),
-  c(list(response = "cbind(stems_spruce, total_stems - stems_spruce)",
-         data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4),
-    c(plot_args, list(fixed_terms = "year_f"))),
-  c(list(response = "beta_bray_clamped", data = df_beta_bray_model,
-         family = betar(), k_tsd = NULL,
-         fixed_terms = c("year_f", "n_subplots_nonempty")), plot_args)
-)
-
-aic_runs_plot <- purrr::map(c(FALSE, TRUE), function(use_spatial) {
-  purrr::map(aic_specs_plot, function(spec)
-    do.call(compare_mng_structure, c(spec, list(spatial = use_spatial))))
-}) %>% purrr::flatten()
-
-aic_structure_table_plot <- purrr::map_dfr(aic_runs_plot, "aic")
-lrt_structure_table_plot <- purrr::map_dfr(aic_runs_plot, "lrt")
-
-# QAIC for the binomial share models
-c_hat_lookup <- c(
-  "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)" = m_tolerant_binom$scale,
-  "cbind(stems_spruce, total_stems - stems_spruce)"               = m_spruce_binom$scale
-)
-
-aic_structure_table_plot <- aic_structure_table_plot %>%
-  mutate(c_hat = unname(c_hat_lookup[response]),
-         AIC   = if_else(!is.na(c_hat), -2 * logLik / c_hat + 2 * df, AIC)) %>%
-  group_by(response, spatial) %>%
-  mutate(delta_AIC     = AIC - min(AIC),
-         akaike_weight = exp(-0.5 * delta_AIC) / sum(exp(-0.5 * delta_AIC)),
-         within_2      = delta_AIC < 2) %>%
-  ungroup() %>%
-  select(-selected) %>%
-  mutate(response = case_when(
-    response == "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)" ~ "tolerant_share_binom",
-    response == "cbind(stems_spruce, total_stems - stems_spruce)"               ~ "spruce_share_binom",
-    TRUE ~ response))
-
-# fit warnings and sample sizes (n_obs should be ~333 or fewer, not ~2000)
-aic_structure_table_plot %>% filter(warning_msg != "") %>% select(response, spatial, model, warning_msg)
-aic_structure_table_plot %>% distinct(response, spatial, n_obs) %>% print(n = Inf)
-
-# supplement table
-aic_structure_supp_plot <- aic_structure_table_plot %>%
-  filter(spatial) %>%
-  transmute(
-    Response         = response,
-    n                = n_obs,
-    Planting         = if_else(planting, "\u2713", ""),
-    Browsing         = if_else(browsing, "\u2713", ""),
-    Interaction      = if_else(interaction, "\u2713", ""),
-    df               = round(df, 1),
-    logLik           = round(logLik, 1),
-    `AIC / QAIC`     = round(AIC, 1),
-    `Delta AIC`      = round(delta_AIC, 2),
-    `Akaike weight`  = round(akaike_weight, 2),
-    `Deviance expl.` = round(dev_expl, 2),
-    `R2 adj.`        = round(r2_adj, 2),
-    `R2 fixed only`  = round(r2_fixed, 2)
-  ) %>%
-  arrange(Response, `Delta AIC`)
-print(aic_structure_supp_plot, n = Inf)
-
-sjPlot::tab_df(aic_structure_supp_plot,
-               title    = "Comparison of management structures (planting, browsing protection) per response, plot level",
-               footnote = "All models: year, time since disturbance (smooth), plot random intercept and spatial smooth of coordinates. ML fits. QAIC (c-hat from quasibinomial fits) is used for the binomial share models. R2 fixed only excludes the plot random effect and spatial smooth.",
-               file     = "outTable/aic_management_structure_plot.doc")
-
-
-# Plot level AIC only END !!! 
 
 
 
