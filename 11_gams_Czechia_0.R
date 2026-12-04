@@ -2367,11 +2367,10 @@ cor.test(~ planting_pred + browsing_pred,
          data = both_levels_crossscale %>% filter(level == "subplot"),
          method = "spearman")
 
-# ── Full dataset (both levels) ────────────────────────────────────────────────
+# ── Full dataset (both levels) 
 cor.test(~ planting_pred + browsing_pred,
          data = both_levels_crossscale,
          method = "spearman")
-
 
 
 
@@ -2729,38 +2728,6 @@ purrr::map(list(spruce = spruce_share_plot, tolerant = share_more_tolerant_plot,
 
 
 
-# test binomial counts - to have the number of stems, instead of just share of stems? (in share, we are missing the counts)
-
-df_share_counts <- func_stems_base_all %>%
-  filter(total_stems > 0) %>%
-  mutate(plot_id = factor(plot), year_f = factor(year),
-         stems_spruce        = Norway_spruce,
-         stems_more_tolerant = more_drought_tolerant + intermediate) %>%
-  left_join(both_levels_cz %>% filter(level == "plot") %>%
-              select(plot_id, year, planting_intensity, anti_browsing_intensity) %>% distinct(),
-            by = c("plot_id", "year")) %>%
-  add_xy()
-
-fit_share_binomial <- function(stems_col, k_tsd = 4) {
-  f <- as.formula(paste0("cbind(", stems_col, ", total_stems - ", stems_col, ") ~ ",
-                         "planting_intensity + anti_browsing_intensity + s(time_snc_full_disturbance, k = ", k_tsd, ") + ",
-                         "year_f + s(plot_id, bs = 're') + s(x, y, bs = 'tp', k = 20)"))
-  do.call(mgcv::gam, list(formula = f, data = df_share_counts,
-                          family = quasibinomial(), method = "REML"))
-}
-m_spruce_binom   <- fit_share_binomial("stems_spruce")
-m_tolerant_binom <- fit_share_binomial("stems_more_tolerant")
-
-summary(m_spruce_binom)
-summary(m_tolerant_binom)
-
-
-appraise(m_spruce_binom)
-appraise(m_tolerant_binom)
-
-
-broom::tidy(m_spruce_binom,   parametric = TRUE)
-broom::tidy(m_tolerant_binom, parametric = TRUE)
 
 
 
@@ -2786,7 +2753,7 @@ broom::tidy(m_tolerant_binom, parametric = TRUE)
 ### Refit GAMs with cross-scale management predictors  ---------------------------
 gam_mean_hgt_cross <- gam(
   mean_hgt ~
-    planting_pred * browsing_pred +
+    planting_pred + browsing_pred +
     s(time_snc_full_disturbance, k = 4) +
     #grndwrk_pred + 
     year_f + level +
@@ -2800,7 +2767,7 @@ gam_mean_hgt_cross <- gam(
 
 gam_cv_hgt_pos_cross <- gam(
   cv_hgt_pos ~
-    planting_pred * browsing_pred +
+    planting_pred + browsing_pred +
     s(time_snc_full_disturbance, k = 7) +
     #grndwrk_pred + 
     year_f + level +
@@ -2812,7 +2779,7 @@ gam_cv_hgt_pos_cross <- gam(
 
 gam_eff_cross <- gam(
   effective_numbers ~
-    planting_pred * browsing_pred +
+    planting_pred + browsing_pred +
     s(time_snc_full_disturbance, k = 3) +
     #grndwrk_pred + 
     year_f + level +
@@ -2824,7 +2791,7 @@ gam_eff_cross <- gam(
 
 gam_rich_cross <- gam(
   sp_richness ~
-    planting_pred * browsing_pred +
+    planting_pred + browsing_pred +
     s(time_snc_full_disturbance, k = 7) +
     #grndwrk_pred + 
     year_f + level +
@@ -2938,6 +2905,39 @@ summary(gam_adapted)
 appraise(gam_adapted)
 
 
+# test binomial counts - to have the number of stems, instead of just share of stems? (in share, we are missing the counts)
+# hence, binomial like this should be better models, and looks better on appraise
+df_share_counts <- func_stems_base_all %>%
+  filter(total_stems > 0) %>%
+  mutate(plot_id = factor(plot), year_f = factor(year),
+         stems_spruce        = Norway_spruce,
+         stems_more_tolerant = more_drought_tolerant + intermediate) %>%
+  left_join(both_levels_cz %>% filter(level == "plot") %>%
+              select(plot_id, year, planting_intensity, anti_browsing_intensity) %>% distinct(),
+            by = c("plot_id", "year")) %>%
+  add_xy()
+
+fit_share_binomial <- function(stems_col, k_tsd = 4, spatial = TRUE, k_spatial = 20) {
+  spatial_part <- if (spatial) paste0(" + s(x, y, bs = 'tp', k = ", k_spatial, ")") else ""
+  f <- as.formula(paste0("cbind(", stems_col, ", total_stems - ", stems_col, ") ~ ",
+                         "planting_intensity + anti_browsing_intensity + ",
+                         "s(time_snc_full_disturbance, k = ", k_tsd, ") + ",
+                         "year_f + s(plot_id, bs = 're')", spatial_part))
+  do.call(mgcv::gam, list(formula = f, data = df_share_counts,
+                          family = quasibinomial(), method = "REML"))
+}
+
+# with spatial smooth (final models)
+m_spruce_binom   <- fit_share_binomial("stems_spruce",         spatial = TRUE)
+m_tolerant_binom <- fit_share_binomial("stems_more_tolerant",  spatial = TRUE)
+
+# without spatial smooth (for the supplement comparison)
+m_spruce_binom_nospatial   <- fit_share_binomial("stems_spruce",         spatial = FALSE)
+m_tolerant_binom_nospatial <- fit_share_binomial("stems_more_tolerant",  spatial = FALSE)
+
+
+
+
 # ## Final model list
 fin.models.all <- list(
   hgt   = gam_mean_hgt_cross,
@@ -2946,13 +2946,15 @@ fin.models.all <- list(
   rich  = gam_rich_cross,
  # beta  = m_beta_add,
   beta_bray  = m_beta_bray_clamped_cov,
-  adapt = gam_adapted,  # gam_adapted_final
-  spruce = gam_spruce
+  adapt     = m_tolerant_binom_nospatial,
+  spruce    = m_spruce_binom_nospatial
+ # adapt = gam_adapted,  # gam_adapted_final
+ # spruce = gam_spruce
 )
 
 lapply(fin.models.all, summary)
 
-gratia::appraise(fin.models.all$beta_bray)   # Bray
+#gratia::appraise(fin.models.all$beta_bray)   # Bray
 
 plot_df_cz %>% summarise(across(c(beta_jaccard_mean, beta_bray_mean),
                                 list(at_0 = ~ sum(.x <= 0.001, na.rm = TRUE),
@@ -2987,23 +2989,29 @@ run_autocorr_check <- function(model, id_col = "plot_id", k = 8, n_sim = 1000) {
   lw <- spdep::nb2listw(nb, style = "W")
   mt <- spdep::moran.test(plot_resid$resid_dev, lw)
   
-  sim  <- DHARMa::simulateResiduals(model, n = n_sim, plot = FALSE)
-  disp <- DHARMa::testDispersion(sim, plot = FALSE)
-  
-  ids     <- as.character(model$model[[id_col]])
-  sim_agg <- DHARMa::recalculateResiduals(sim, group = ids)
-  xy <- tibble(id = sort(unique(ids))) %>%
-    left_join(plot_coords, by = c("id" = "plot_id"))
-  sp_test <- DHARMa::testSpatialAutocorrelation(sim_agg, x = xy$x, y = xy$y, plot = FALSE)
+  # DHARMa cannot simulate from quasi families (the two share models) -> NA there
+  dharma_out <- tryCatch({
+    sim  <- DHARMa::simulateResiduals(model, n = n_sim, plot = FALSE)
+    disp <- DHARMa::testDispersion(sim, plot = FALSE)
+    ids     <- as.character(model$model[[id_col]])
+    sim_agg <- DHARMa::recalculateResiduals(sim, group = ids)
+    xy <- tibble(id = sort(unique(ids))) %>%
+      left_join(plot_coords, by = c("id" = "plot_id"))
+    sp_test <- DHARMa::testSpatialAutocorrelation(sim_agg, x = xy$x, y = xy$y, plot = FALSE)
+    list(dispersion_stat  = unname(disp$statistic), dispersion_p = disp$p.value,
+         dharma_spatial_I = unname(sp_test$statistic["observed"]), dharma_spatial_p = sp_test$p.value)
+  }, error = function(e)
+    list(dispersion_stat = NA_real_, dispersion_p = NA_real_,
+         dharma_spatial_I = NA_real_, dharma_spatial_p = NA_real_))
   
   tibble(
     n_plots          = nrow(plot_resid),
     moran_I          = unname(mt$estimate["Moran I statistic"]),
     moran_p          = mt$p.value,
-    dispersion_stat  = unname(disp$statistic),
-    dispersion_p     = disp$p.value,
-    dharma_spatial_I = unname(sp_test$statistic["observed"]),  # fixed: was the full 3-element vector
-    dharma_spatial_p = sp_test$p.value
+    dispersion_stat  = dharma_out$dispersion_stat,
+    dispersion_p     = dharma_out$dispersion_p,
+    dharma_spatial_I = dharma_out$dharma_spatial_I,
+    dharma_spatial_p = dharma_out$dharma_spatial_p
   )
 }
 
@@ -3033,9 +3041,9 @@ refit_with_spatial_smooth <- function(model, family_obj, k_spatial = 20) {
   
   if (sum(is.na(dat$x)) > 0) warning("Unmatched plot_id in coordinate join -- check.")
   
-  new_formula <- update(
-    formula(model),
-    stats::as.formula(paste0(". ~ . + s(x, y, bs = 'tp', k = ", k_spatial, ")"))
+  base_formula_chr <- paste(deparse(formula(model), width.cutoff = 500L), collapse = " ")
+  new_formula <- stats::as.formula(
+    paste0(base_formula_chr, " + s(x, y, bs = 'tp', k = ", k_spatial, ")")
   )
   
   do.call(mgcv::gam,
@@ -3048,12 +3056,15 @@ models_with_spatial <- list(
   eff       = refit_with_spatial_smooth(fin.models.all$eff,       tw(link = "log")),
   rich      = refit_with_spatial_smooth(fin.models.all$rich,      nb(link = "log")),
   beta_bray = refit_with_spatial_smooth(fin.models.all$beta_bray, betar()),
-  adapt     = refit_with_spatial_smooth(fin.models.all$adapt,     betar()),
-  spruce    = refit_with_spatial_smooth(fin.models.all$spruce,    betar())
+  adapt     = m_tolerant_binom,   # quasibinomial counts, already fitted with s(x,y)
+  spruce    = m_spruce_binom
+ # adapt     = refit_with_spatial_smooth(fin.models.all$adapt,     betar()),
+  #spruce    = refit_with_spatial_smooth(fin.models.all$spruce,    betar())
 )
 
 fin.models.all_spatial <- models_with_spatial
 
+lapply(fin.models.all_spatial, summary)
 #### compare original models with spatial-smooth models ------------------
 
 compare_all_terms_spatial <- function(name) {
@@ -3109,65 +3120,8 @@ print(autocorr_compare, n = Inf)
 
 
 
-#### quantify interaction effect  -----------------------
 
-# Get predicted values at all four combinations
-emmeans(fin.models.all_spatial$eff, 
-        ~ planting_pred * browsing_pred,
-        at = list(planting_pred  = c(0, 1),
-                  browsing_pred  = c(0, 1)),
-        type = "response") %>%
-  summary() %>%
-  as.data.frame() %>%
-  select(planting_pred, browsing_pred, response, lower.CL, upper.CL)
-
-# Same for richness
-emmeans(fin.models.all_spatial$rich,
-        ~ planting_pred * browsing_pred,
-        at = list(planting_pred  = c(0, 1),
-                  browsing_pred  = c(0, 1)),
-        type = "response") %>%
-  summary() %>%
-  as.data.frame() %>%
-  select(planting_pred, browsing_pred, response, lower.CL, upper.CL)
-
-# check agian the correlation between planting and browing protection
-m_spruce_planting_alone <- update(models_with_spatial$spruce, . ~ . - anti_browsing_intensity)
-m_spruce_browsing_alone <- update(models_with_spatial$spruce, . ~ . - planting_intensity)
-broom::tidy(m_spruce_planting_alone, parametric = TRUE) %>% filter(term == "planting_intensity")
-broom::tidy(m_spruce_browsing_alone, parametric = TRUE) %>% filter(term == "anti_browsing_intensity")
-
-# ok, so my results hold only if two petrics are considered at the same time (additive),
-# if i run ionly isiolated effects (only plnting, only briowsing, then together), the effect of planting does not hold
-
-df_spruce_cells <- spruce_share_plot %>%
-  mutate(planted   = if_else(planting_intensity > 0.5, "planted", "not planted"),
-         protected = if_else(anti_browsing_intensity > 0.5, "protected", "not protected")) %>%
-  group_by(planted, protected) %>%
-  summarise(n_plots = n(), mean_spruce_share = mean(spruce_share_adj, na.rm = TRUE), .groups = "drop")
-df_spruce_cells
-
-
-# i have different number of plots per treatment -planting Y/N, protection Y/N 
-# > df_spruce_cells
-# # A tibble: 4 × 4
-# planted     protected     n_plots mean_spruce_share
-# <chr>       <chr>           <int>             <dbl>
-#   1 not planted not protected     119             0.290
-# 2 not planted protected          10             0.140
-# 3 planted     not protected      66             0.350
-# 4 planted     protected         133             0.240
-
-
-spruce_cells_tests <- list(
-  planting_unprotected = wilcox.test(spruce_share_adj ~ I(planting_intensity > 0.5),
-                                     data = spruce_share_plot %>% filter(anti_browsing_intensity <= 0.5)),
-  protection_planted   = wilcox.test(spruce_share_adj ~ I(anti_browsing_intensity > 0.5),
-                                     data = spruce_share_plot %>% filter(planting_intensity > 0.5))
-)
-spruce_cells_tests
-
-# final plots ----------------------------
+# Final plots ----------------------------
 
 
 # ── Response labels 
@@ -3288,7 +3242,8 @@ emm_mng2 <- emm_mng %>%
       focal_term == "anti_browsing_intensity" ~ anti_browsing_intensity#,
      # focal_term == "grndwrk_intensity"       ~ grndwrk_intensity
     ),
-    response_plot = response, #dplyr::coalesce(response, emmean),
+    response_plot = dplyr::coalesce(response, prob),
+    #response_plot = response, #dplyr::coalesce(response, emmean),
     response_lab  = recode(model, !!!response_labels),
     term          = recode(focal_term, !!!term_labels)
   )
@@ -3305,7 +3260,7 @@ emm_mng2 %>%
 
 # Get estimates from the teh model: campre by % change from  ---------------
 
-# ── Build the summary table ───────────────────────────────────────────────────
+## ── Build the summary table
 
 emm_table <- emm_mng2 %>%
   select(model, focal_term, term, response_lab,
@@ -3399,6 +3354,26 @@ model_intensity_all_df_pct_mng %>%
 
 
 ## 6e. Time since disturbance x scale (panel)
+# read p-values automatically 
+# p-value helpers: read directly from the fitted models
+get_time_p <- function(model) {
+  st <- summary(model)$s.table
+  unname(st[grep("time_snc_full_disturbance", rownames(st)), "p-value"])
+}
+
+get_scale_p <- function(model) {          # parametric term "levelplot"
+  pt <- summary(model)$p.table
+  unname(pt["levelplot", grep("^Pr", colnames(pt))])
+}
+
+fmt_p_label <- function(p, prefix) {
+  paste0(prefix, ":\n", if (p < 0.001) "p < 0.001" else paste0("p = ", formatC(p, format = "f", digits = 3)))
+}
+
+
+
+
+
 ylim_hgt  <- c(0, 2.5)
 ylim_cv   <- c(10, 150)
 ylim_eff  <- c(1, 6)
@@ -3409,41 +3384,49 @@ y_time_cv   <- ylim_cv[2]   * 0.98
 y_time_eff  <- ylim_eff[2]  * 0.98
 y_time_rich <- ylim_rich[2] * 0.98
 
+
+cross_models <- fin.models.all_spatial[c("hgt", "cvpos", "eff", "rich")]
+lab_time  <- purrr::map_chr(cross_models, ~ fmt_p_label(get_time_p(.x),  "Time"))
+lab_scale <- purrr::map_chr(cross_models, ~ fmt_p_label(get_scale_p(.x), "Scale"))
+lab_time
+lab_scale
+
+
 p_hgt <- pp(fin.models.all_spatial$hgt,
             terms   = c("time_snc_full_disturbance[0:7]", "level"),
             ylab    = "Mean height [m]",
-            annot   = "Time:\np = 0.004",
+            annot   = lab_time[["hgt"]],
             ylim    = ylim_hgt)
 
 p_cv_pos <- pp(fin.models.all_spatial$cvpos,
                terms   = c("time_snc_full_disturbance[0:7]", "level"),
                ylab    = "CV [%]",
                scale_y = 100,
-               annot   = "Time:\np = 0.763",
+               annot   = lab_time[["cvpos"]],
                ylim    = ylim_cv)
 
 p_eff <- pp(fin.models.all_spatial$eff,
             terms   = c("time_snc_full_disturbance[0:7]", "level"),
             xlab    = "Time since disturbance\n(years)",
             ylab    = "Effective species [#]",
-            annot   = "Time:\np = 0.571",
+            annot   = lab_time[["eff"]],
             ylim    = ylim_eff)
 
 p_rich <- pp(fin.models.all_spatial$rich,
              terms   = c("time_snc_full_disturbance[0:7]", "level"),
              xlab    = "Time since disturbance\n(years)",
              ylab    = "Species richness [#]",
-             annot   = "Time:\np = 0.840",
+             annot   = lab_time[["rich"]],
              ylim    = ylim_rich)
 
 p_inset_hgt  <- pp_inset_model(fin.models.all_spatial$hgt,   scale_y = 1,
-                               p_lab = "Scale:\np < 0.001", ylim = ylim_hgt)
+                               p_lab = lab_scale[["hgt"]],   ylim = ylim_hgt)
 p_inset_cv   <- pp_inset_model(fin.models.all_spatial$cvpos, scale_y = 100,
-                               p_lab = "Scale:\np < 0.001", ylim = ylim_cv)
+                               p_lab = lab_scale[["cvpos"]], ylim = ylim_cv)
 p_inset_eff  <- pp_inset_model(fin.models.all_spatial$eff,   scale_y = 1,
-                               p_lab = "Scale:\np < 0.001", ylim = ylim_eff)
+                               p_lab = lab_scale[["eff"]],   ylim = ylim_eff)
 p_inset_rich <- pp_inset_model(fin.models.all_spatial$rich,  scale_y = 1,
-                               p_lab = "Scale:\np < 0.001", ylim = ylim_rich)
+                               p_lab = lab_scale[["rich"]],  ylim = ylim_rich)
 
 pair_hgt  <- (p_hgt  + p_inset_hgt)  + plot_layout(widths = c(2.6, 1)) + plot_annotation(title = "[a]")
 pair_cv   <- (p_cv_pos + p_inset_cv) + plot_layout(widths = c(2.6, 1)) + plot_annotation(title = "[b]")
@@ -3663,13 +3646,13 @@ p_area_relationship <- ggplot() +
     values = c("Species richness" = 16, "Effective species" = 17)
   ) +
   labs(
-    x = expression("Sampled area (m"^2*")") #,
-   # y = "Number of species",
+    x = expression("Sampled area (m"^2*")"),
+    y = "Number of species" #,
     #title = "Species-area relationship vs. observed diversity",
    # subtitle = "Dashed line: SAR prediction (z = 0.25); open circles: SAR-predicted values"
   ) +
   theme_paper() +
-  theme(legend.position = c(0.2, 0.85),
+  theme(legend.position = c(0.85, 0.2),
         #legend.background = element_rect(fill = "white"),
         legend.key = element_rect(fill = NA))
 
@@ -3829,92 +3812,33 @@ results <- map2(fin.models.all_spatial,
 
 pvals_fmt <- map_dfr(results, "pvalues") %>%
   mutate(term_clean = recode(term_clean,
-                             "planting_intensity"      = "planting",
-                             "planting_pred"           = "planting",
-                             "anti_browsing_intensity" = "browsing_protection",
-                             "browsing_pred"           = "browsing_protection",
-                             "grndwrk_intensity"       = "soil_preparation",
-                             "grndwrk_pred"            = "soil_preparation",
-                             "s_time_snc_full_disturbance_" = "time_since_disturbance",
-                             "time_snc_full_disturbance"    = "time_since_disturbance",
-                             "year_f2025"              = "year_2025",
-                             "levelplot"               = "scale_plot"
+                             "planting_intensity"          = "planting",
+                             "planting_pred"               = "planting",
+                             "anti_browsing_intensity"     = "browsing_protection",
+                             "browsing_pred"               = "browsing_protection",
+                             "s_time_snc_full_disturbance" = "time_since_disturbance",   # <- no trailing _
+                             "time_snc_full_disturbance"   = "time_since_disturbance",
+                             "s_plot_id"                   = "plot_random_effect",
+                             "s_x_y"                       = "spatial_smooth",
+                             "year_f2025"                  = "year_2025",
+                             "levelplot"                   = "scale_plot"
   )) %>%
   select(model, term_clean, pval_fmt) %>%
-  pivot_wider(names_from = term_clean, 
-              values_from = pval_fmt, 
-              names_prefix = "p_")
+  pivot_wider(names_from = term_clean, values_from = pval_fmt, names_prefix = "p_")
 
 metrics_df    <- bind_rows(map(results, "metrics"))
 final_results <- left_join(metrics_df, pvals_fmt, by = "model")
+
+
+
+# export final models tables ---------------------------------------
 
 tab_df(final_results,
        title = "Model Summary Table",
        file  = "outTable/models_summary_final_results.doc")
 
 
-# ## ── AIC table: cross-scale models -------------------------------
-aic_cross_table <- aic_results %>%
-  mutate(
-    response = recode(response,
-                      "mean_hgt"         = "Mean height",
-                      "cv_hgt_pos"       = "CV height",
-                      "effective_numbers" = "Effective species",
-                      "sp_richness"      = "Species richness"),
-    model = recode(model,
-                   "interaction" = "Planting × Browsing",
-                   "both"        = "Planting + Browsing",
-                   "plant_only"  = "Planting only",
-                   "browse_only" = "Browsing only",
-                   "none"        = "Null"),
-    AIC       = round(AIC, 1),
-    delta_AIC = round(delta_AIC, 2),
-    best      = ifelse(best, "✓", "")
-  ) %>%
-  select(Response = response,
-         `Management structure` = model,
-         AIC,
-         `ΔAIC` = delta_AIC,
-         `Best (ΔAIC<2)` = best)
-
-tab_df(aic_cross_table,
-       title   = "AIC comparison of management structures — cross-scale models (subplot + plot level)",
-       file    = "outTable/aic_crossscale_models.doc")
-
-### ── AIC table: plot-level adapted model ------─────
-aic_adapted_table <- compare_mng_aic_plot(
-  "share_more_tolerant_adj", share_more_tolerant_plot, betar(), k_tsd = 4
-) %>%
-  mutate(
-    model = recode(model,
-                   "interaction" = "Planting × Browsing",
-                   "both"        = "Planting + Browsing",
-                   "plant_only"  = "Planting only",
-                   "browse_only" = "Browsing only",
-                   "none"        = "Null"),
-    AIC       = round(AIC, 1),
-    delta_AIC = round(delta_AIC, 2),
-    best      = ifelse(best, "✓", "")
-  ) %>%
-  mutate(Response = "Drought-tolerant species share") %>%
-  select(Response,
-         `Management structure` = model,
-         AIC,
-         `ΔAIC` = delta_AIC,
-         `Best (ΔAIC<2)` = best)
-
-tab_df(aic_adapted_table,
-       title   = "AIC comparison of management structures — plot-level climate adaptation model",
-       file    = "outTable/aic_adapted_model.doc")
-
-# combine aic into one table
-aic_combined <- bind_rows(aic_cross_table, aic_adapted_table)
-
-tab_df(aic_combined,
-       title   = "AIC comparison of management structures across all response variables",
-       file    = "outTable/aic_all_models.doc")
-
-
-
-
-
+tab_df(aic_structure_supp ,   # the supplement table built from aic_specs_final (rename to your object)
+       title    = "Comparison of management structures (planting, browsing protection) per response",
+       footnote = "All models: year, time since disturbance (smooth), plot random intercept and spatial smooth of coordinates; level (subplot/plot) in cross-scale models. ML fits. QAIC (c-hat from quasibinomial fits) is used for the binomial share models. R2 fixed only excludes the plot random effect and spatial smooth.",
+       file     = "outTable/aic_all_models.doc")
