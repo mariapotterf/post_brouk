@@ -503,86 +503,86 @@ p_species_composition
 top_species_alluvial <- tail(v_top_species, 7)#c("piab", "besp", "qusp", "fasy", "pisy")
 
 
-# # For each plot × year, find dominant species: eg one dominant species 
-# # per plot
-# dom_species_alluvial_plot <- 
-#   dat_overlap %>%
-#   mutate(species_other = ifelse(species %in% top_species_alluvial, species, "other")) %>%
-#   group_by(plot, year, species_other) %>%
-#   summarise(stems = sum(n, na.rm = TRUE), .groups = "drop") %>%
-#   group_by(plot, year) %>%
-#   slice_max(stems, n = 1, with_ties = FALSE) %>%
-#   ungroup() %>% 
-#   mutate(dom_species = case_when(
-#     stems == 0                           ~ "no_regeneration",
-#     species_other %in% top_species_alluvial   ~ species_other,
-#     TRUE                                 ~ "other"
-#   ))
-# 
-# # Pivot to wide and count transitions
-# species_alluvial <- dom_species_alluvial_plot %>%
-#   select(plot, year, dom_species     ) %>%
-#   pivot_wider(names_from = year, values_from = dom_species     , 
-#               names_prefix = "sp_") %>%
-#   filter(!is.na(sp_2023), !is.na(sp_2025)) %>%
-#   count(sp_2023, sp_2025, name = "n")
-# 
-# 
-# 
-# sp_levels <- rev(c("no_regeneration","other", v_top_species))
-# sp_levels
-# species_colors_alluvial <- c(
-#   species_colors,
-#   "other"           = "#d9d9d9",
-#   "no_regeneration" = "#f0f0f0"
-# )
-# 
-# species_alluvial_fct <- species_alluvial %>%
-#   mutate(
-#     sp_2023 = factor(sp_2023, levels = sp_levels),
-#     sp_2025 = factor(sp_2025, levels = sp_levels)
-#   )
-# 
-# 
-# p_species_alluvial <- 
-#   ggplot(species_alluvial_fct,
-#                              aes(axis1 = sp_2023,
-#                                  axis2 = sp_2025,
-#                                  y = n)) +
-#   geom_alluvium(aes(fill = sp_2023),
-#                 width = 0.4, alpha = 0.7, knot.pos = 0.4) +
-# #  geom_stratum(width = 0.45, color = "white", linewidth = 1) +
-#   geom_stratum(width = 0.4, color = "black", 
-#                linewidth = 0.5,
-#              
-#                aes(fill = after_stat(stratum))) +
-#   geom_text(stat = "stratum",
-#             aes(label = ifelse(after_stat(prop) >= 0.02,
-#                                paste0(round(after_stat(prop) * 100, 1)),
-#                                "")),
-#             size = 3, color = "grey20") +
-#   scale_x_discrete(limits = c("2023", "2025")) +
-#   scale_fill_manual(
-#     values = species_colors_alluvial,
-#     labels = species_labels_alluvial,
-#     breaks = sp_levels,          # controls legend order
-#     na.value = "#d9d9d9",
-#     guide  = guide_legend(title = "Dominant\nspecies",
-#                           override.aes = list(alpha = 1))
-#   ) +
-#   labs(x = "Year of inventory", y = "Number of plots") +
-#   theme_paper() +
-#   theme(
-#     axis.line.x     = element_blank(),
-#     axis.ticks.x    = element_blank(),
-#     legend.position = "right",
-#     legend.text     = element_text(face = "italic"),
-#     legend.margin   = margin(0, 0, 0, -10),  # pull legend left
-#     plot.margin     = margin(5, 0, 5, 5)     # reduce right margin
-#   )
-#   
-# 
-# p_species_alluvial
+# For each plot × year, find dominant species: eg one dominant species
+# per plot
+dom_species_alluvial_plot <-
+  dat_overlap %>%
+  mutate(species_other = ifelse(species %in% top_species_alluvial, species, "other")) %>%
+  group_by(plot, year, species_other) %>%
+  summarise(stems = sum(n, na.rm = TRUE), .groups = "drop") %>%
+  group_by(plot, year) %>%
+  slice_max(stems, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  mutate(dom_species = case_when(
+    stems == 0                           ~ "no_regeneration",
+    species_other %in% top_species_alluvial   ~ species_other,
+    TRUE                                 ~ "other"
+  ))
+
+# Pivot to wide and count transitions
+species_alluvial <- dom_species_alluvial_plot %>%
+  select(plot, year, dom_species     ) %>%
+  pivot_wider(names_from = year, values_from = dom_species     ,
+              names_prefix = "sp_") %>%
+  filter(!is.na(sp_2023), !is.na(sp_2025)) %>%
+  count(sp_2023, sp_2025, name = "n")
+
+
+
+sp_levels <- rev(c("no_regeneration","other", v_top_species))
+sp_levels
+species_colors_alluvial <- c(
+  species_colors,
+  "other"           = "#d9d9d9",
+  "no_regeneration" = "#f0f0f0"
+)
+
+species_alluvial_fct <- species_alluvial %>%
+  mutate(
+    sp_2023 = factor(sp_2023, levels = sp_levels),
+    sp_2025 = factor(sp_2025, levels = sp_levels)
+  )
+
+
+p_species_alluvial <-
+  ggplot(species_alluvial_fct,
+                             aes(axis1 = sp_2023,
+                                 axis2 = sp_2025,
+                                 y = n)) +
+  geom_alluvium(aes(fill = sp_2023),
+                width = 0.4, alpha = 0.7, knot.pos = 0.4) +
+#  geom_stratum(width = 0.45, color = "white", linewidth = 1) +
+  geom_stratum(width = 0.4, color = "black",
+               linewidth = 0.5,
+
+               aes(fill = after_stat(stratum))) +
+  geom_text(stat = "stratum",
+            aes(label = ifelse(after_stat(prop) >= 0.02,
+                               paste0(round(after_stat(prop) * 100, 1)),
+                               "")),
+            size = 3, color = "grey20") +
+  scale_x_discrete(limits = c("2023", "2025")) +
+  scale_fill_manual(
+    values = species_colors_alluvial,
+    labels = species_labels_alluvial,
+    breaks = sp_levels,          # controls legend order
+    na.value = "#d9d9d9",
+    guide  = guide_legend(title = "Dominant\nspecies",
+                          override.aes = list(alpha = 1))
+  ) +
+  labs(x = "Year of inventory", y = "Number of plots") +
+  theme_paper() +
+  theme(
+    axis.line.x     = element_blank(),
+    axis.ticks.x    = element_blank(),
+    legend.position = "right",
+    legend.text     = element_text(face = "italic"),
+    legend.margin   = margin(0, 0, 0, -10),  # pull legend left
+    plot.margin     = margin(5, 0, 5, 5)     # reduce right margin
+  )
+
+
+p_species_alluvial
 
 
 ### Summary table species shares per year -----------------------
@@ -1396,136 +1396,6 @@ png("outFigsCZ/p_fig1_combined_corel.png", width = 7, height = 6,
 print(p_fig1_combined)
 dev.off()
 
-
-##### alternatrive: counts in only 2 classes: climate sensitive and climate adapted -----
-# (qusp, fasy are intermediate, but considered as climate adapted in Czechia)
-
-##### ── Binary reclassification: climate_sensitive vs climate_adapted
-# climate_sensitive = Norway spruce + drought-sensitive (score < 2.2)
-# climate_adapted   = intermediate  + drought-tolerant  (score > 2.2)
-# same grouping already used for share_more_tolerant in the GAMM (climate_adapt block)
-
-climate_group_order <- c("climate_sensitive", # less drought-tolerant
-                         "climate_adapted")    # more drought-tolerant
-
-climate_colors2 <- c(
-  "climate_sensitive" = "#1a5c1a",   # keep the spruce/sensitive dark green
-  "climate_adapted"   = "#e2672c"    # blend of the old intermediate (orange) + tolerant (red)
-)
-
-climate_labels2 <- c(
-  "climate_sensitive" = "Less drought-tolerant\n(incl. Norway spruce)",
-  "climate_adapted"   = "More drought-tolerant\n"
-)
-
-# ── [c] Stem share, binary 
-func_bar_data2 <- func_stems_base_v2 %>%
-  mutate(
-    share_climate_sensitive = share_spruce + share_drought_sens,
-    share_climate_adapted   = share_intermediate + share_drought_tol
-  ) %>%
-  select(plot, year, share_climate_sensitive, share_climate_adapted) %>%
-  pivot_longer(starts_with("share_climate_"),
-               names_to = "group", values_to = "share_stems") %>%
-  mutate(group = sub("share_", "", group)) %>%
-  group_by(year, group) %>%
-  summarise(share_stems = mean(share_stems, na.rm = TRUE) * 100, .groups = "drop") %>%
-  mutate(group = factor(group, levels = climate_group_order))  |>  
-  mutate(year_f = as.character(year))
-
-p_bar_drought2 <- ggplot(func_bar_data2,
-                         aes(x = share_stems, y = group,
-                             fill = group, alpha = year_f)) +
-  geom_col(position = position_dodge(width = 0.7),
-           width = 0.6,
-           aes(colour = factor(year_f))) +
-  scale_fill_manual(values = climate_colors2, guide = "none") +
-  scale_alpha_manual(
-    name   = "Year of inventory",
-    values = c("2023" = 0.45, "2025" = 1.00),
-    breaks = c("2025", "2023")
-  ) +
-  scale_colour_manual(
-    name   = "Year of inventory",
-    values = c("2023" = "grey50", "2025" = "black"),
-    breaks = c("2025", "2023")
-  ) +
-  scale_x_continuous(
-    labels = scales::label_number(accuracy = 1),
-    expand = expansion(mult = c(0.02, 0.05))
-  ) +
-  scale_y_discrete(labels = climate_labels2) +
-  labs(x = "Stem share [%]", y = NULL) +
-  theme_paper() +
-  theme(plot.margin = margin(5, 5, 5, 5))
-
-p_bar_drought2
-
-# ── [d] Plot occurrence, binary (not mutually exclusive) 
-func_occurence_data2 <- func_stems_base_v2 %>%
-  mutate(year_f = as.character(year)) |> 
-  select(plot, year_f, Norway_spruce, less_drought_tolerant, intermediate, more_drought_tolerant) %>%
-  pivot_longer(cols = c(Norway_spruce, less_drought_tolerant, intermediate, more_drought_tolerant),
-               names_to = "func_group_drought", values_to = "stems") %>%
-  mutate(
-    group = case_when(
-      func_group_drought %in% c("Norway_spruce", "less_drought_tolerant") ~ "climate_sensitive",
-      func_group_drought %in% c("intermediate", "more_drought_tolerant")   ~ "climate_adapted"
-    ),
-    present = stems > 0
-  ) %>%
-  group_by(plot, year_f, group) %>%
-  summarise(present = any(present), .groups = "drop") %>%
-  group_by(year_f, group) %>%
-  summarise(share_plots = mean(present, na.rm = TRUE) * 100, n = n(), .groups = "drop") %>%
-  mutate(group = factor(group, levels = climate_group_order))
-
-p_occurence_drought2 <- ggplot(func_occurence_data2,
-                               aes(x = share_plots, y = group,
-                                   fill = group, alpha = year_f)) +
-  geom_col(position = position_dodge(width = 0.7),
-           width = 0.6,
-           aes(colour = factor(year_f))) +
-  scale_fill_manual(values = climate_colors2, guide = "none") +
-  scale_alpha_manual(
-    name   = "Year of inventory",
-    values = c("2023" = 0.45, "2025" = 1.00),
-    breaks = c("2025", "2023")
-  ) +
-  scale_colour_manual(
-    name   = "Year of inventory",
-    values = c("2023" = "grey50", "2025" = "black"),
-    breaks = c("2025", "2023")
-  ) +
-  scale_x_continuous(
-    labels = scales::label_number(accuracy = 1),
-    expand = expansion(mult = c(0.02, 0.05))
-  ) +
-  scale_y_discrete(labels = climate_labels2) +
-  labs(x = "Plot share [%]", y = NULL) +
-  theme_paper() +
-  theme(
-    legend.position = "none",
-    axis.text.y     = element_blank(),
-    axis.ticks.y    = element_blank(),
-    plot.margin     = margin(5, 5, 5, 0)
-  )
-
-p_occurence_drought2
-
-# ── combine [c] + [d] ────────────────────────────────────────────────────
-p_combined_drought2 <- ggarrange(
-  p_bar_drought2, p_occurence_drought2,
-  ncol = 2, common.legend = FALSE,
-  align = "h",
-  widths = c(1.5, 1),
-  labels = c("[c]", "[d]"),
-  font.label = list(size = 10, face = "plain"),
-  label.x = 0.02,
-  label.y = 1.01
-)
-
-p_combined_drought2
 
 
 
