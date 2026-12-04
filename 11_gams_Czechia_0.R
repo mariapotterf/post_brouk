@@ -503,86 +503,86 @@ p_species_composition
 top_species_alluvial <- tail(v_top_species, 7)#c("piab", "besp", "qusp", "fasy", "pisy")
 
 
-# For each plot × year, find dominant species: eg one dominant species 
-# per plot
-dom_species_alluvial_plot <- 
-  dat_overlap %>%
-  mutate(species_other = ifelse(species %in% top_species_alluvial, species, "other")) %>%
-  group_by(plot, year, species_other) %>%
-  summarise(stems = sum(n, na.rm = TRUE), .groups = "drop") %>%
-  group_by(plot, year) %>%
-  slice_max(stems, n = 1, with_ties = FALSE) %>%
-  ungroup() %>% 
-  mutate(dom_species = case_when(
-    stems == 0                           ~ "no_regeneration",
-    species_other %in% top_species_alluvial   ~ species_other,
-    TRUE                                 ~ "other"
-  ))
-
-# Pivot to wide and count transitions
-species_alluvial <- dom_species_alluvial_plot %>%
-  select(plot, year, dom_species     ) %>%
-  pivot_wider(names_from = year, values_from = dom_species     , 
-              names_prefix = "sp_") %>%
-  filter(!is.na(sp_2023), !is.na(sp_2025)) %>%
-  count(sp_2023, sp_2025, name = "n")
-
-
-
-sp_levels <- rev(c("no_regeneration","other", v_top_species))
-sp_levels
-species_colors_alluvial <- c(
-  species_colors,
-  "other"           = "#d9d9d9",
-  "no_regeneration" = "#f0f0f0"
-)
-
-species_alluvial_fct <- species_alluvial %>%
-  mutate(
-    sp_2023 = factor(sp_2023, levels = sp_levels),
-    sp_2025 = factor(sp_2025, levels = sp_levels)
-  )
-
-
-p_species_alluvial <- 
-  ggplot(species_alluvial_fct,
-                             aes(axis1 = sp_2023,
-                                 axis2 = sp_2025,
-                                 y = n)) +
-  geom_alluvium(aes(fill = sp_2023),
-                width = 0.4, alpha = 0.7, knot.pos = 0.4) +
-#  geom_stratum(width = 0.45, color = "white", linewidth = 1) +
-  geom_stratum(width = 0.4, color = "black", 
-               linewidth = 0.5,
-             
-               aes(fill = after_stat(stratum))) +
-  geom_text(stat = "stratum",
-            aes(label = ifelse(after_stat(prop) >= 0.02,
-                               paste0(round(after_stat(prop) * 100, 1)),
-                               "")),
-            size = 3, color = "grey20") +
-  scale_x_discrete(limits = c("2023", "2025")) +
-  scale_fill_manual(
-    values = species_colors_alluvial,
-    labels = species_labels_alluvial,
-    breaks = sp_levels,          # controls legend order
-    na.value = "#d9d9d9",
-    guide  = guide_legend(title = "Dominant\nspecies",
-                          override.aes = list(alpha = 1))
-  ) +
-  labs(x = "Year of inventory", y = "Number of plots") +
-  theme_paper() +
-  theme(
-    axis.line.x     = element_blank(),
-    axis.ticks.x    = element_blank(),
-    legend.position = "right",
-    legend.text     = element_text(face = "italic"),
-    legend.margin   = margin(0, 0, 0, -10),  # pull legend left
-    plot.margin     = margin(5, 0, 5, 5)     # reduce right margin
-  )
-  
-
-p_species_alluvial
+# # For each plot × year, find dominant species: eg one dominant species 
+# # per plot
+# dom_species_alluvial_plot <- 
+#   dat_overlap %>%
+#   mutate(species_other = ifelse(species %in% top_species_alluvial, species, "other")) %>%
+#   group_by(plot, year, species_other) %>%
+#   summarise(stems = sum(n, na.rm = TRUE), .groups = "drop") %>%
+#   group_by(plot, year) %>%
+#   slice_max(stems, n = 1, with_ties = FALSE) %>%
+#   ungroup() %>% 
+#   mutate(dom_species = case_when(
+#     stems == 0                           ~ "no_regeneration",
+#     species_other %in% top_species_alluvial   ~ species_other,
+#     TRUE                                 ~ "other"
+#   ))
+# 
+# # Pivot to wide and count transitions
+# species_alluvial <- dom_species_alluvial_plot %>%
+#   select(plot, year, dom_species     ) %>%
+#   pivot_wider(names_from = year, values_from = dom_species     , 
+#               names_prefix = "sp_") %>%
+#   filter(!is.na(sp_2023), !is.na(sp_2025)) %>%
+#   count(sp_2023, sp_2025, name = "n")
+# 
+# 
+# 
+# sp_levels <- rev(c("no_regeneration","other", v_top_species))
+# sp_levels
+# species_colors_alluvial <- c(
+#   species_colors,
+#   "other"           = "#d9d9d9",
+#   "no_regeneration" = "#f0f0f0"
+# )
+# 
+# species_alluvial_fct <- species_alluvial %>%
+#   mutate(
+#     sp_2023 = factor(sp_2023, levels = sp_levels),
+#     sp_2025 = factor(sp_2025, levels = sp_levels)
+#   )
+# 
+# 
+# p_species_alluvial <- 
+#   ggplot(species_alluvial_fct,
+#                              aes(axis1 = sp_2023,
+#                                  axis2 = sp_2025,
+#                                  y = n)) +
+#   geom_alluvium(aes(fill = sp_2023),
+#                 width = 0.4, alpha = 0.7, knot.pos = 0.4) +
+# #  geom_stratum(width = 0.45, color = "white", linewidth = 1) +
+#   geom_stratum(width = 0.4, color = "black", 
+#                linewidth = 0.5,
+#              
+#                aes(fill = after_stat(stratum))) +
+#   geom_text(stat = "stratum",
+#             aes(label = ifelse(after_stat(prop) >= 0.02,
+#                                paste0(round(after_stat(prop) * 100, 1)),
+#                                "")),
+#             size = 3, color = "grey20") +
+#   scale_x_discrete(limits = c("2023", "2025")) +
+#   scale_fill_manual(
+#     values = species_colors_alluvial,
+#     labels = species_labels_alluvial,
+#     breaks = sp_levels,          # controls legend order
+#     na.value = "#d9d9d9",
+#     guide  = guide_legend(title = "Dominant\nspecies",
+#                           override.aes = list(alpha = 1))
+#   ) +
+#   labs(x = "Year of inventory", y = "Number of plots") +
+#   theme_paper() +
+#   theme(
+#     axis.line.x     = element_blank(),
+#     axis.ticks.x    = element_blank(),
+#     legend.position = "right",
+#     legend.text     = element_text(face = "italic"),
+#     legend.margin   = margin(0, 0, 0, -10),  # pull legend left
+#     plot.margin     = margin(5, 0, 5, 5)     # reduce right margin
+#   )
+#   
+# 
+# p_species_alluvial
 
 
 ### Summary table species shares per year -----------------------
@@ -3433,11 +3433,11 @@ pair_cv   <- (p_cv_pos + p_inset_cv) + plot_layout(widths = c(2.6, 1)) + plot_an
 pair_eff  <- (p_eff  + p_inset_eff)  + plot_layout(widths = c(2.6, 1)) + plot_annotation(title = "[c]")
 pair_rich <- (p_rich + p_inset_rich) + plot_layout(widths = c(2.6, 1)) + plot_annotation(title = "[d]")
 
-p_final <- (pair_hgt | pair_cv) / (pair_eff | pair_rich) +
+p_final_time <- (pair_hgt | pair_cv) / (pair_eff | pair_rich) +
   plot_layout(guides = "collect") &
   theme(legend.position = "bottom")
 
-p_final
+p_final_time
 
 
 
@@ -3703,10 +3703,10 @@ ggsave("outFigsCZ/p_species_composition.png",
        p_species_composition, width = 7, height = 3, dpi = 300)
 
 ggsave("outFigsCZ/p_time_scale.png",
-       p_final, width = 6, height = 5, dpi = 300, bg = "white")
+       p_final_time, width = 6, height = 5, dpi = 300, bg = "white")
 
 ggsave("outFigsCZ/p_time_scale.svg",
-       p_final, width = 6, height = 5, dpi = 300, bg = "white")
+       p_final_time, width = 6, height = 5, dpi = 300, bg = "white")
 
 
 ggsave("outFigsCZ/p_model_response.png",
