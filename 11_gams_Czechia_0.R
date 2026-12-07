@@ -69,22 +69,6 @@ nrow(sub_df_cz)
 
 
 
-# time since disturbance: 0 -> 1 (first growing season), >= 6 pooled as 6
-cap_tsd <- function(d) {
-  d %>%
-    mutate(time_snc_raw              = time_snc_full_disturbance,
-           time_snc_full_disturbance = pmin(pmax(time_snc_full_disturbance, 1), 6))
-}
-
-both_levels_cz <- cap_tsd(both_levels_cz)
-plot_df_cz     <- cap_tsd(plot_df_cz)
-sub_df_cz      <- cap_tsd(sub_df_cz)
-dat_regen      <- cap_tsd(dat_regen) %>%
-  mutate(time_since_cap = time_snc_full_disturbance)   # keeps your existing figure code working
-
-# check
-lapply(list(both_levels_cz, plot_df_cz, dat_regen),
-       function(d) table(d$time_snc_full_disturbance, useNA = "ifany"))
 
 
 
@@ -111,6 +95,28 @@ dat_regen <- dat_regen %>%
 # select only overlapping plots
 dat_overlap <- dat_regen %>%
   filter(status == "both")
+
+
+# time since disturbance: 0 -> 1 (first growing season), >= 6 pooled as 6
+cap_tsd <- function(d) {
+  d %>%
+    mutate(time_snc_raw              = time_snc_full_disturbance,
+           time_snc_full_disturbance = pmin(pmax(time_snc_full_disturbance, 1), 6))
+}
+
+
+
+both_levels_cz <- cap_tsd(both_levels_cz)
+plot_df_cz     <- cap_tsd(plot_df_cz)
+sub_df_cz      <- cap_tsd(sub_df_cz)
+dat_regen      <- cap_tsd(dat_regen) %>%
+  mutate(time_since_cap = time_snc_full_disturbance)   # keeps your existing figure code working
+
+# check
+lapply(list(both_levels_cz, plot_df_cz, dat_regen),
+       function(d) table(d$time_snc_full_disturbance, useNA = "ifany"))
+
+
 
 
 # get management values by year - planting is teh most important
@@ -1422,7 +1428,7 @@ dev.off()
 
 
 
-### ── Climate adaptation score per plot 
+### ── Climate adaptation -. drought tolerance score per plot 
 # higher = more climate adapted
 # use 2025 composition as the outcome (current state)
 
@@ -1552,7 +1558,7 @@ activity_labels <- c(
 )
 
 # Create diverging bar plot - need to check for divide where site is salvage logging = 1 in 2023 but 0 in 2025
-ggplot(mng_sub_conv, aes(x = proportion, y = activity, fill = applied)) +
+p_manag_subplot_bin <- ggplot(mng_sub_conv, aes(x = proportion, y = activity, fill = applied)) +
   geom_col(width = 0.2, col = 'black') +
   scale_x_continuous(#labels = scales::percent_format(accuracy = 1),
     breaks = seq(-100, 100, 50),
@@ -1574,6 +1580,15 @@ ggplot(mng_sub_conv, aes(x = proportion, y = activity, fill = applied)) +
         axis.text.y = element_text(size = 10, face = "italic"),
         legend.position = "none",
         text = element_text(size = 10))
+
+
+p_manag_subplot_bin
+
+ggsave("outFigsCZ/p_manag_subplot_bin.png",
+       p_manag_subplot_bin,
+       width = 6, height = 3, dpi = 300, bg = "white")
+
+
 
 
 # 
@@ -1681,7 +1696,8 @@ activity_intens_labels <- c(
 p_management_bin_plot <- mng_sub_conv_plot %>% 
   filter(activity != "logging_trail_intensity") %>% 
   droplevels(.) %>% 
-  ggplot(aes(x = proportion_plot, y = activity,
+  ggplot(aes(x = proportion_plot, 
+             y = activity,
              fill = intensity_binary )) +
   geom_col(width = 0.2, color = "black") +
   scale_fill_manual(values =  c("no" = "forestgreen", "yes" = "red")#,
@@ -2036,7 +2052,7 @@ df_turnover_per_plot <- tibble(plot = plots_with_both_5) %>%
     by = "plot") %>%
   mutate(across(starts_with("n_species"), ~ coalesce(.x, 0L)),
          n_species_total       = n_species_kept + n_species_gained + n_species_lost,
-         jaccard_dissimilarity = if_else(n_species_total == 0, NA_real_,
+         jacc_dissim = if_else(n_species_total == 0, NA_real_,
                                          (n_species_gained + n_species_lost) / n_species_total))
 
 # checks
@@ -2044,7 +2060,28 @@ nrow(df_turnover_per_plot)                                   # = length(plots_wi
 summary(df_turnover_per_plot)
 sum(df_turnover_per_plot$n_species_total == 0)               # plots with no species in either year
 
+print(df_turnover_per_plot)
 
+# 4) Bray-Curtis per plot (abundance-weighted) + Jaccard excluding rare species - calcultaed for 
+bc_per_plot <- df_species_change_plot %>%
+  group_by(plot) %>%
+  summarise(
+    bray_curtis = if_else(sum(stems_2023 + stems_2025) == 0, NA_real_,
+                          sum(abs(stems_2023 - stems_2025)) / sum(stems_2023 + stems_2025)),
+    # Jaccard using only species with >= 3 stems in the year they occur
+    jacc_common = {
+      a <- stems_2023 >= 3; b <- stems_2025 >= 3
+      if (sum(a | b) == 0) NA_real_ else sum(xor(a, b)) / sum(a | b)
+    },
+    .groups = "drop")
+
+df_turnover_per_plot <- df_turnover_per_plot %>% left_join(bc_per_plot, by = "plot")
+
+df_turnover_per_plot %>%
+  summarise(across(c(jacc_dissim, jacc_common, bray_curtis),
+                   list(median = ~median(.x, na.rm = TRUE),
+                        q25 = ~quantile(.x, 0.25, na.rm = TRUE),
+                        q75 = ~quantile(.x, 0.75, na.rm = TRUE))))
 
 
 
@@ -2288,6 +2325,17 @@ nrow(plot_coords)          # should be 209 unique plots (208 + 26_134)
 anyNA(plot_coords)         # FALSE
 
 
+# helper: add plot coordinates to a data frame
+# ── helper: add plot coordinates to a data frame
+add_xy <- function(d) {
+  if (all(c("x", "y") %in% names(d))) return(d)
+  d %>%
+    mutate(.plot_key = as.character(plot_id)) %>%
+    left_join(plot_coords %>% transmute(.plot_key = as.character(plot_id), x, y),
+              by = ".plot_key") %>%
+    select(-.plot_key)
+  
+}
 
 
 
@@ -2439,16 +2487,6 @@ m_tolerant_binom_nospatial <- fit_share_binomial("stems_more_tolerant",  spatial
 
 
 # Run AIC across all models, for cross scale and only plot level
-# ── helper: add plot coordinates to a data frame
-add_xy <- function(d) {
-  if (all(c("x", "y") %in% names(d))) return(d)
-  d %>%
-    mutate(.plot_key = as.character(plot_id)) %>%
-    left_join(plot_coords %>% transmute(.plot_key = as.character(plot_id), x, y),
-              by = ".plot_key") %>%
-    select(-.plot_key)
-  
-}
 
 # replace terms for binomial model
 share_args <- list(planting_term = "planting_intensity", 
@@ -2964,7 +3002,7 @@ fin.models.all_spatial <- models_with_spatial
 
 lapply(fin.models.all_spatial, summary)
 
-# !!!! STOP HERE
+
 #### compare original models with spatial-smooth models ------------------
 
 compare_all_terms_spatial <- function(name) {
