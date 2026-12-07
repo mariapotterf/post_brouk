@@ -3196,7 +3196,36 @@ emm_mng2 %>%
   
 
 
-# Get estimates from the teh model: campre by % change from  ---------------
+# Get estimates from the teh model: compare by % change from  0 to 1---------------
+
+
+std_ci <- function(d) {
+  d %>% rename_with(~ "lower", any_of(c("lower.CL", "asymp.LCL"))) %>%
+    rename_with(~ "upper", any_of(c("upper.CL", "asymp.UCL")))
+}
+
+get_mng_ratio <- function(model, model_name, focal_term) {
+  uses_pred <- any(grepl("_pred", names(coef(model))))
+  actual <- if (uses_pred) recode(focal_term,
+                                  planting_intensity      = "planting_pred",
+                                  anti_browsing_intensity = "browsing_pred") else focal_term
+  at <- setNames(list(c(0, 1)), actual)
+  emmeans::emmeans(model, stats::as.formula(paste("~", actual)), at = at, regrid = "log") |>
+    emmeans::contrast(list(ratio = c(-1, 1)), type = "response") |>
+    summary(infer = TRUE) |> as.data.frame() |> std_ci() |>
+    transmute(model = model_name, focal_term = focal_term,
+              estimate_pct = (ratio - 1) * 100,
+              lower_pct    = (lower - 1) * 100,
+              upper_pct    = (upper - 1) * 100,
+              p_contrast   = p.value)
+}
+
+ratio_mng <- purrr::map_dfr(names(fin.models.all_spatial), function(nm)
+  bind_rows(get_mng_ratio(fin.models.all_spatial[[nm]], nm, "planting_intensity"),
+            get_mng_ratio(fin.models.all_spatial[[nm]], nm, "anti_browsing_intensity")))
+
+ratio_mng %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+
 
 ## ── Build the summary table
 
@@ -3209,23 +3238,24 @@ emm_table <- emm_mng2 %>%
     response  = case_when(model %in% c("adapt", "spruce") ~ response * 100, TRUE ~ response),
     lower.CL  = case_when(model %in% c("adapt", "spruce") ~ lower.CL * 100, TRUE ~ lower.CL),
     upper.CL  = case_when(model %in% c("adapt", "spruce") ~ upper.CL * 100, TRUE ~ upper.CL),
-    response  = round(response, 2),
-    lower.CL  = round(lower.CL, 2),
-    upper.CL  = round(upper.CL, 2)
-  ) %>%
+    response  = case_when(model %in% c("adapt", "spruce", "cvpos") ~ response * 100, TRUE ~ response),
+    lower.CL  = case_when(model %in% c("adapt", "spruce", "cvpos") ~ lower.CL * 100, TRUE ~ lower.CL),
+    upper.CL  = case_when(model %in% c("adapt", "spruce", "cvpos") ~ upper.CL * 100, TRUE ~ upper.CL) 
+    ) %>%
   pivot_wider(
     names_from  = intensity,
     values_from = c(response, lower.CL, upper.CL),
     names_sep   = "_"
   ) %>%
+  # ── CHANGED: % change, CI and p now come from the ratio contrast (ratio_mng) ──
+  left_join(ratio_mng, by = c("model", "focal_term")) %>%
   mutate(
-    estimate_pct = round(100 * (response_1 - response_0) / response_0, 1),
-    lower_pct    = round(100 * (lower.CL_1 - upper.CL_0) / response_0, 1),
-    upper_pct    = round(100 * (upper.CL_1 - lower.CL_0) / response_0, 1),
-    CI_95        = paste0("[", lower_pct, "%, ", upper_pct, "%]"),
-    change_pct   = paste0(ifelse(estimate_pct > 0, "+", ""), estimate_pct, "%")
+    CI_95      = paste0("[", round(lower_pct, 1), "%, ", round(upper_pct, 1), "%]"),
+    change_pct = paste0(ifelse(estimate_pct > 0, "+", ""), round(estimate_pct, 1), "%"),
+    p_label    = ifelse(p_contrast < 0.001, "<0.001",
+                        formatC(p_contrast, format = "f", digits = 3))
   ) %>%
-  left_join(pvals_mng, by = c("model", "focal_term")) %>%
+  # ── REMOVED: the old mutate(estimate_pct, lower_pct, upper_pct, ...) and left_join(pvals_mng) ──
   select(
     Management    = term,
     Response      = response_lab,
@@ -3241,10 +3271,9 @@ emm_table <- emm_mng2 %>%
 sjPlot::tab_df(
   emm_table,
   title  = "Predicted marginal means at management intensity 0 vs 1",
-  footnote = "Predicted marginal means from GAMs, all other variables held at their means. Proportions (climate-adapted share, Picea abies share) scaled to %. 95% CI on the difference computed as lower.CL_1 − upper.CL_0 and upper.CL_1 − lower.CL_0.",
+  footnote = "Predicted marginal means from GAMs; other predictors held at their means, cross-scale models averaged over subplot and plot level. Proportions (more drought-tolerant share, Norway spruce share) scaled to %. Percent change = (ratio of predicted means - 1) x 100, with 95% CI and p-value from the contrast of the two predictions on the log scale.",
   file   = "outTable/management_effects_emmeans.doc"
 )
-
 
 
 # ── Step 3: build pct change table ───────────────────────────────────────────
@@ -3255,21 +3284,15 @@ model_intensity_all_df_pct_mng <- emm_mng2 %>%
   pivot_wider(names_from  = intensity,
               values_from = c(response, lower.CL, upper.CL),
               names_sep   = "_") %>%
-  left_join(pvals_mng, by = c("model", "focal_term")) %>%
+  left_join(ratio_mng, by = c("model", "focal_term")) %>%      # CHANGED: was pvals_mng
   mutate(
-    estimate_pct = 100 * (response_1 - response_0) / response_0,
-    lower_pct    = 100 * (lower.CL_1  - upper.CL_0) / response_0,  # <-- lower of diff
-    upper_pct    = 100 * (upper.CL_1  - lower.CL_0) / response_0,  # <-- upper of diff
-    sig_col      = ifelse(p.value < 0.05, "sig", "n.s."),
-    response     = factor(response_lab,
-                          levels = response_labels
-                          # levels = c("Mean height [m]", "CV [%]",
-                          #            "Effective species [#]",
-                          #            "Species richness [#]",
-                          #            "Bray-Curtis dissimilarity [dim.]",
-                          #            "More drought-tolerant share [%] " ,
-                          #            "Norway spruce share [%]"))
-  ))
+    p.value  = p_contrast,                                     # CHANGED: p from the same contrast
+    p_label  = ifelse(p_contrast < 0.001, "<0.001",
+                      formatC(p_contrast, format = "f", digits = 3)),
+    sig_col  = ifelse(p.value < 0.05, "sig", "n.s."),
+    response = factor(response_lab, levels = response_labels)
+  )
+# estimate_pct, lower_pct, upper_pct now come from ratio_mng (old formulas removed)
 
 # ── Verify ────────────────────────────────────────────────────────────────────
 model_intensity_all_df_pct_mng %>%
@@ -3454,8 +3477,13 @@ df_pair_bars <- emm_mng2 %>%
   filter(focal_term %in% c("planting_intensity", "anti_browsing_intensity")) %>%
   select(model, focal_term, response_lab, intensity, response_plot, lower.CL, upper.CL) %>%
   mutate(across(c(response_plot, lower.CL, upper.CL),
-                ~ if_else(model %in% c("adapt", "spruce"), .x * 100, .x))) %>%
-  left_join(pvals_mng, by = c("model", "focal_term")) %>%
+                ~ if_else(model %in% c("adapt", "spruce", "cvpos"), .x * 100, .x))) %>%   # CHANGED  
+ # left_join(pvals_mng, by = c("model", "focal_term")) %>%
+  left_join(ratio_mng %>% transmute(model, focal_term,
+                                    p.value = p_contrast,
+                                    p_label = ifelse(p_contrast < 0.001, "<0.001",
+                                                     formatC(p_contrast, format = "f", digits = 3))),
+            by = c("model", "focal_term")) %>%                                           # CHANGED
   arrange(match(model, names(response_labels))) %>%
   mutate(
     strip_lab   = paste0(response_lab, "\np ",
@@ -3480,18 +3508,23 @@ plot_mng_pairs_row <- function(focal_term_name, row_label, show_strip = TRUE,
   ggplot(df_row, aes(intensity_f, response_plot, fill = fill_hex)) +
     geom_col(width = 0.6, colour = "black", linewidth = 0.4) +
     geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.15) +
-    geom_text(aes(y = upper.CL, label = round(response_plot, 2)),
-              vjust = -0.5, size = 2.6, fontface = "plain") +
-    geom_text(data = df_ptext, aes(x = 1.5, y = Inf, label = p_text, fontface = p_face),
-              inherit.aes = FALSE, vjust = 1.4, size = 2.6) +
+    geom_text(aes(y = upper.CL,
+                  label = ifelse(response_plot >= 10, sprintf("%.1f", response_plot),
+                                 sprintf("%.2f", response_plot))),
+              vjust = -0.5, size = 2, fontface = "plain") +      # CHANGED: was round(response_plot, 2)
+    geom_text(data = df_ptext, 
+              aes(x = 1.5, y = Inf, label = p_text, fontface = p_face),
+              inherit.aes = FALSE, vjust = 1.4, size = 2) +
     scale_fill_identity() +
     scale_y_continuous(expand = expansion(mult = c(0, 0.25))) +
-    facet_wrap(~ response_lab, scales = "free_y", nrow = 1) +
+    facet_wrap(~ response_lab, scales = "free_y", nrow = 1,
+               labeller = labeller(response_lab = label_wrap_gen(width = 15))) +   # CHANGED: wraps long labels
+    
     labs(x = NULL, y = row_label) +
-    theme_classic(base_size = 8) +
+    theme_classic(base_size = 7) +
     theme(strip.background = element_blank(),
-          strip.text = if (show_strip) element_text(face = "plain", 
-                                                    size = 8) else element_blank())
+          strip.text = if (show_strip) element_text(face = "plain",
+                                                    size = 7.5) else element_blank())   # CHANGED: 8 -> 7.5
 }
 
 p_pairs_planting <- plot_mng_pairs_row("planting_intensity", "Planting",  show_strip = TRUE)
@@ -3502,22 +3535,8 @@ p_pairs_two_rows <- p_pairs_planting / p_pairs_browsing +
 p_pairs_two_rows
 
 ggsave("outFigsCZ/p_pairs_two_rows.png", p_pairs_two_rows,
-       width = 7, height = 4, dpi = 300, bg = "white")
+       width = 7, height = 3.5, dpi = 300, bg = "white")
 
-
-
-
-
-# does browsing protection correlate with lower spruce density
-# or just lower spruce SHARE (because other species increase)?
-both_levels_cz %>%
-  filter(level == "plot") %>%
-  group_by(anti_browsing_intensity > 0) %>%
-  summarise(
-    mean_spruce_share  = mean(spruce_share, na.rm = TRUE),
-    mean_spruce_dens   = mean(spruce_share * dens_ha, na.rm = TRUE),
-    n = n()
-  )
 
 
 
@@ -3628,18 +3647,17 @@ p_joint_mng <- ggplot(df_joint_plot, aes(management, value, fill = fill_hex)) +
             inherit.aes = FALSE, vjust = 2.2, size = 2.3, colour = "grey30", lineheight = 0.9) +
   scale_fill_identity() +
   scale_y_continuous(expand = expansion(mult = c(0, 0.45))) +   # room for text
-  facet_wrap(~ response_lab, scales = "free_y", nrow = 1) +
+  facet_wrap(~ response_lab, scales = "free_y", nrow = 1,
+             labeller = labeller(response_lab = label_wrap_gen(width = 15))) +   # CHANGED: line 108
   labs(x = NULL, y = "Predicted value") +
   theme_classic(base_size = 8) +
   theme(strip.background = element_blank(),
-        strip.text  = element_text(size = 7),
+        strip.text  = element_text(size = 7.5),                                   # CHANGED: line 112, 7 -> 7.5
         axis.text.x = element_text(size = 6.5))
-
 p_joint_mng
 
 ggsave("outFigsCZ/p_joint_management.png", p_joint_mng,
-       width = 7, height = 3, dpi = 300, bg = "white")
-
+       width = 7, height = 2.7, dpi = 300, bg = "white")     # CHANGED: 3 -> 3.2
 
 #### what is difference between subplots in one plot? do we see efefct there? -------------------------------
 unique(both_levels_crossscale$level)            # ADDED: check how subplot rows are coded
