@@ -3035,6 +3035,19 @@ fin.models.all_spatial <- models_with_spatial
 
 lapply(fin.models.all_spatial, summary)
 
+library(patchwork)
+
+res_plots <- purrr::imap(fin.models.all_spatial, function(m, nm) {
+  wrap_elements(full = patchworkGrob(
+    gratia::appraise(m) + plot_annotation(title = nm)
+  ))
+})
+
+p_resid <- wrap_plots(res_plots, nrow = 2)
+p_resid
+#ggsave("outFigsCZ/residuals_all_models.png", p_resid,
+ #      width = 14, height = 24, dpi = 200, bg = "white")
+
 
 #### compare original models with spatial-smooth models ------------------
 
@@ -3213,7 +3226,8 @@ emm_mng2 <- emm_mng %>%
       focal_term == "anti_browsing_intensity" ~ anti_browsing_intensity#,
      # focal_term == "grndwrk_intensity"       ~ grndwrk_intensity
     ),
-    response_plot = dplyr::coalesce(response, prob),
+    response_plot = dplyr::coalesce(response, prob, rate),
+    #response_plot = dplyr::coalesce(response, prob),
     #response_plot = response, #dplyr::coalesce(response, emmean),
     response_lab  = recode(model, !!!response_labels),
     term          = recode(focal_term, !!!term_labels)
@@ -3268,9 +3282,6 @@ emm_table <- emm_mng2 %>%
   rename(response = response_plot) %>%
   # scale proportions to % for readable output
   mutate(
-    response  = case_when(model %in% c("adapt", "spruce") ~ response * 100, TRUE ~ response),
-    lower.CL  = case_when(model %in% c("adapt", "spruce") ~ lower.CL * 100, TRUE ~ lower.CL),
-    upper.CL  = case_when(model %in% c("adapt", "spruce") ~ upper.CL * 100, TRUE ~ upper.CL),
     response  = case_when(model %in% c("adapt", "spruce", "cvpos") ~ response * 100, TRUE ~ response),
     lower.CL  = case_when(model %in% c("adapt", "spruce", "cvpos") ~ lower.CL * 100, TRUE ~ lower.CL),
     upper.CL  = case_when(model %in% c("adapt", "spruce", "cvpos") ~ upper.CL * 100, TRUE ~ upper.CL) 
@@ -3299,6 +3310,10 @@ emm_table <- emm_mng2 %>%
     `p-value`     = p_label
   ) %>%
   arrange(Management, Response)
+
+
+print(emm_table)
+
 
 # ── Export to Word ────────────────────────────────────────────────────────────
 sjPlot::tab_df(
@@ -3473,11 +3488,7 @@ p_model_response <- ggplot(
   ) +
   geom_errorbar(aes(ymin = lower_pct, ymax = upper_pct),
                 width = 0.15, linewidth = 0.5, color = "grey30") +
-  # geom_text(aes(label    = p_label,
-  #               y        = upper_pct + 12,
-  #               fontface = ifelse(p.value < 0.05, "bold", "plain")),
-  #           size = 2.5) +
-  
+
   geom_text(aes(label    = p_label,
                 y        = ifelse(estimate_pct >= 0, 
                                   upper_pct + 15, 
