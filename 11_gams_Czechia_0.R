@@ -2148,8 +2148,12 @@ both_levels_crossscale <- both_levels_cz %>%
    # )
   )
 
-
-both_levels_crossscale <- cap_tsd(both_levels_crossscale) 
+# if plots are empty, change the placeholder to be NA 
+both_levels_crossscale <- cap_tsd(both_levels_crossscale) %>%
+  mutate(across(c(effective_numbers, mean_hgt, cv_hgt_pos),
+                ~ if_else(dens_ha == 0, NA_real_, .x)),
+         # CV = 1e-4 is a placeholder for "no height variation / undefined" - if tehre is only 1 stem, then there is no variation
+         cv_hgt_pos = if_else(cv_hgt_pos < 0.01, NA_real_, cv_hgt_pos))
 
 
 # any missing management??
@@ -2611,13 +2615,14 @@ plot_args  <- list(planting_term = "planting_intensity", browsing_term = "anti_b
 
 aic_specs <- list(
   c(list(response = "mean_hgt",          data = both_levels_crossscale %>% filter(mean_hgt < 6),
-         family = tw(link = "log"), k_tsd = 4), cross_args),
+         family = Gamma(link = "log"), k_tsd = 4), cross_args),
   c(list(response = "cv_hgt_pos",        data = both_levels_crossscale,
-         family = tw(link = "log"), k_tsd = 7), cross_args),
+         family = Gamma(link = "log") , #tw(link = "log"), 
+         k_tsd = 6), cross_args),
   c(list(response = "effective_numbers", data = both_levels_crossscale,
          family = tw(link = "log"), k_tsd = 3), cross_args),
   c(list(response = "sp_richness",       data = both_levels_crossscale,
-         family = nb(link = "log"), k_tsd = 7), cross_args),
+         family = poisson(link = "log"), k_tsd = 6), cross_args),
   c(list(response = "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)",
          data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4), share_args),
   c(list(response = "cbind(stems_spruce, total_stems - stems_spruce)",
@@ -2726,9 +2731,12 @@ gam_mean_hgt_cross <- gam(
     year_f + level +
     s(plot_id, bs = "re"),
   data   = both_levels_crossscale %>% filter(mean_hgt < 6),
-  family = tw(link = "log"),
+  family = Gamma(link = "log"), # tw(link = "log"),
   method = "REML"
 )
+
+appraise(gam_mean_hgt_cross)
+summary(gam_mean_hgt_cross)
 
 #plot(gam_mean_hgt_cross, page = 1)
 
@@ -2740,9 +2748,30 @@ gam_cv_hgt_pos_cross <- gam(
     year_f + level +
     s(plot_id, bs = "re"),
   data   = both_levels_crossscale,
+  family = Gamma(link = "log"), #tw(link = "log"),
+  method = "REML"
+)
+
+
+gam_cv_hgt_pos_cross_tw <- gam(
+  cv_hgt_pos ~
+    planting_pred + browsing_pred +
+    s(time_snc_full_disturbance, k = 6) +
+    #grndwrk_pred + 
+    year_f + level +
+    s(plot_id, bs = "re"),
+  data   = both_levels_crossscale,
   family = tw(link = "log"),
   method = "REML"
 )
+
+summary(gam_cv_hgt_pos_cross_tw)
+appraise(gam_cv_hgt_pos_cross_tw)
+
+
+appraise(gam_cv_hgt_pos_cross)
+summary(gam_cv_hgt_pos_cross)
+draw(gam_cv_hgt_pos_cross)
 
 gam_eff_cross <- gam(
   effective_numbers ~
@@ -2752,9 +2781,14 @@ gam_eff_cross <- gam(
     year_f + level +
     s(plot_id, bs = "re"),
   data   = both_levels_crossscale,
-  family = tw(link = "log"),
+  family = Gamma(link = "log"), #tw(link = "log"),
   method = "REML"
 )
+draw(gam_eff_cross)
+summary(gam_eff_cross)
+appraise(gam_eff_cross)
+
+
 
 gam_rich_cross <- gam(
   sp_richness ~
@@ -2764,10 +2798,11 @@ gam_rich_cross <- gam(
     year_f + level +
     s(plot_id, bs = "re"),
   data   = both_levels_crossscale,
-  family = nb(link = "log"),
+  family = quasipoisson(link = "log"), # nb(link = "log"),
   method = "REML"
 )
-
+appraise(gam_rich_cross)
+summary(gam_rich_cross)
 
 ## Plot level: Beta diversity (Jaccard)
 m_beta_add <- mgcv::gam(
@@ -3660,6 +3695,30 @@ ggsave("outFigsCZ/p_joint_management.png", p_joint_mng,
        width = 7, height = 2.7, dpi = 300, bg = "white")     # CHANGED: 3 -> 3.2
 
 #### what is difference between subplots in one plot? do we see efefct there? -------------------------------
+
+# dummay example
+
+dd <- tibble(
+  plot  = rep(c("A", "B", "C"), each = 5),
+  subplot  = rep(1:5, times = 3),
+  planting = c(0, 0, 0, 0, 0,     # plot A: none planted
+               1, 1, 1, 1, 1,     # plot B: all planted
+               1, 1, 0, 0, 0)     # plot C: 2 of 5 planted
+) |> 
+  group_by(plot) |> 
+  mutate(mean_planting = mean(planting),
+         diff_mean = planting - mean_planting)
+
+dd
+
+dd_wb <- dd %>%
+  group_by(plot) %>%
+  mutate(plant_between = mean(planting),            # share of planted subplots in the plot
+         plant_within  = planting - plant_between) %>%  # subplot minus plot mean
+  ungroup()
+
+print(dd_wb, n = Inf)
+
 unique(both_levels_crossscale$level)            # ADDED: check how subplot rows are coded
 
 mix_check <- both_levels_crossscale %>%         # CHANGED: was both_levels_cz
@@ -3684,7 +3743,7 @@ df_wb <- both_levels_crossscale %>%
   filter(level == "subplot") %>%
   group_by(plot_id, year) %>%                                  # plot-survey
   mutate(plant_between = mean(planting_pred, na.rm = TRUE),    # share of planted subplots
-         plant_within  = planting_pred - plant_between,        # subplot deviation
+         plant_within  = planting_pred - plant_between,        # subplot deviation: subplot value - average per that plot
          brows_between = mean(browsing_pred, na.rm = TRUE),
          brows_within  = browsing_pred - brows_between) %>%
   ungroup()
@@ -3705,9 +3764,13 @@ m_eff_wb <- update(m_eff,
 summary(m_eff_wb)$p.table
 summary(m_eff_wb)
 
+# what is teh % change? convert from log scale
+(exp(coef(m_eff_wb)[c("plant_within", "plant_between")]) - 1) * 100
 
 
-wb_table <- function(m, terms = c("plant_within", "plant_between",
+# !!! continue here
+# make a function to calculate the within - between 
+convert_wb_table <- function(m, terms = c("plant_within", "plant_between",
                                   "brows_within", "brows_between")) {
   b <- coef(m)[terms]; se <- sqrt(diag(vcov(m)))[terms]
   tab <- tibble(term = terms, est = b, se = se,
@@ -3723,7 +3786,7 @@ wb_table <- function(m, terms = c("plant_within", "plant_between",
   tab
 }
 
-wb_eff <- wb_table(m_eff_wb)
+wb_eff <- convert_wb_table(m_eff_wb)
 wb_eff
 attr(wb_eff, "p_within_eq_between")
 
