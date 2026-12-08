@@ -2620,7 +2620,7 @@ aic_specs <- list(
          family = Gamma(link = "log") , #tw(link = "log"), 
          k_tsd = 6), cross_args),
   c(list(response = "effective_numbers", data = both_levels_crossscale,
-         family = tw(link = "log"), k_tsd = 3), cross_args),
+         family = Gamma(link = "log"), k_tsd = 3), cross_args),
   c(list(response = "sp_richness",       data = both_levels_crossscale,
          family = poisson(link = "log"), k_tsd = 6), cross_args),
   c(list(response = "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)",
@@ -3022,15 +3022,13 @@ refit_with_spatial_smooth <- function(model, family_obj, k_spatial = 20) {
 }
 
 models_with_spatial <- list(
-  hgt       = refit_with_spatial_smooth(fin.models.all$hgt,       tw(link = "log")),
-  cvpos     = refit_with_spatial_smooth(fin.models.all$cvpos,     tw(link = "log")),
-  eff       = refit_with_spatial_smooth(fin.models.all$eff,       tw(link = "log")),
-  rich      = refit_with_spatial_smooth(fin.models.all$rich,      nb(link = "log")),
+  hgt       = refit_with_spatial_smooth(fin.models.all$hgt,       Gamma(link = "log")),
+  cvpos     = refit_with_spatial_smooth(fin.models.all$cvpos,     Gamma(link = "log")),
+  eff       = refit_with_spatial_smooth(fin.models.all$eff,       Gamma(link = "log")),
+  rich      = refit_with_spatial_smooth(fin.models.all$rich,      quasipoisson(link = "log")),
   beta_bray = refit_with_spatial_smooth(fin.models.all$beta_bray, betar()),
-  adapt     = m_tolerant_binom,   # quasibinomial counts, already fitted with s(x,y)
+  adapt     = m_tolerant_binom,
   spruce    = m_spruce_binom
- # adapt     = refit_with_spatial_smooth(fin.models.all$adapt,     betar()),
-  #spruce    = refit_with_spatial_smooth(fin.models.all$spruce,    betar())
 )
 
 fin.models.all_spatial <- models_with_spatial
