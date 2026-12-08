@@ -61,27 +61,26 @@ pp <- function(model, terms, xlab = NULL, ylab = NULL,
                ylim = NULL) {
   pr <- ggpredict(model, terms = terms, exclude = "s(plot_id)") %>%
     as.data.frame() %>%
-    mutate(across(c(predicted, conf.low, conf.high), ~ . * scale_y))
+    mutate(across(c(predicted, conf.low, conf.high), ~ . * scale_y),
+           group = factor(group, levels = c("plot", "subplot")))   # subplot drawn last = on top
   
   p <- ggplot(pr, aes(x = x, y = predicted, colour = group, fill = group)) +
     geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2, colour = NA) +
-    geom_line(linewidth = 0.8) +
-    labs(x = xlab, y = ylab, colour = "Scale") +
-    scale_color_manual(values = c("subplot" = "grey80", "plot" = "grey30")) +
+    geom_line(aes(linetype = group), linewidth = 0.8) +
+    labs(x = xlab, y = ylab, colour = "Scale", linetype = "Scale") +
+    scale_color_manual(values = c("subplot" = "grey80", "plot" = "grey30"),
+                       breaks = c("subplot", "plot")) +
+    scale_linetype_manual(values = c(subplot = "dashed", plot = "solid"),
+                          breaks = c("subplot", "plot")) +
     scale_fill_manual(values = c("subplot" = "grey80", "plot" = "grey30"), guide = "none") +
-    coord_cartesian(ylim = ylim, clip = "off") +   # clip off here, ylim passed in
+    coord_cartesian(ylim = ylim, clip = "off") +
     theme_classic() +
     theme(axis.title  = element_text(size = 7),
           plot.margin = margin(t = 25, r = 5, b = 5, l = 5))
   
   if (!is.null(annot))
-    p <- p + annotate("text",
-                      x     = annot_x,
-                      y     = Inf,
-                      label = annot,
-                      size  = 2.5,
-                      hjust = 0.5,
-                      vjust = 1.1)
+    p <- p + annotate("text", x = annot_x, y = Inf, label = annot,
+                      size = 2.5, hjust = 0.5, vjust = 1.1)
   p
 }
 
