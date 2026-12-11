@@ -2678,6 +2678,7 @@ aic_structure_supp <- aic_structure_table %>%
   filter(spatial) %>%
   transmute(
     Response         = response,
+   # Family           = unname(family_lookup[response]),
     # Scale          = scale,
     #   Model          = model,
     Planting        = if_else(planting, "\u2713", ""),
@@ -3638,7 +3639,7 @@ joint_results <- purrr::pmap_dfr(joint_specs, function(model, p, b, level) {
   lev <- if (is.na(level)) NULL else level
   
   means <- emm_joint(m, p, b, level = lev) %>% std_ci() %>%
-    mutate(value = dplyr::coalesce(!!!syms(intersect(c("response", "prob"), names(.))))) %>%
+    mutate(value = dplyr::coalesce(!!!syms(intersect(c("response", "prob", "rate"), names(.))))) %>%
     select(management, value, lower, upper)
   
   contr <- joint_contrast(m, p, b, level = lev) %>% std_ci()
@@ -3762,10 +3763,14 @@ cor(df_wb$plant_between, df_wb$brows_between, use = "complete.obs")
 cor(df_wb$plant_within,  df_wb$brows_within,  use = "complete.obs")
 
 
-m_eff <- fin.models.all_spatial$eff
-formula(m_eff)                       # check first what the final model contains
 
-m_eff_wb <- update(m_eff,
+# does richness and effective numbers depends on plannting 
+m_rich_wb <- update(fin.models.all_spatial$rich,
+                    . ~ . - planting_pred - browsing_pred - level +
+                      plant_within + plant_between + brows_within + brows_between,
+                    data = df_wb)
+
+m_eff_wb <- update(fin.models.all_spatial$eff,
                    . ~ . - planting_pred - browsing_pred - level +
                      plant_within + plant_between + brows_within + brows_between,
                    data = df_wb)
@@ -3777,16 +3782,19 @@ summary(m_eff_wb)
 (exp(coef(m_eff_wb)[c("plant_within", "plant_between")]) - 1) * 100
 
 
-# !!! continue here
 # make a function to calculate the within - between 
-convert_wb_table <- function(m, terms = c("plant_within", "plant_between",
-                                  "brows_within", "brows_between")) {
-  b <- coef(m)[terms]; se <- sqrt(diag(vcov(m)))[terms]
+convert_wb_table <- function(m, terms = c("plant_within", 
+                                          "plant_between",
+                                  "brows_within", 
+                                  "brows_between")) {
+  b <- coef(m)[terms]; 
+  se <- sqrt(diag(vcov(m)))[terms]
   tab <- tibble(term = terms, est = b, se = se,
                 pct = (exp(b) - 1) * 100,
                 pct_lo = (exp(b - 1.96 * se) - 1) * 100,
                 pct_hi = (exp(b + 1.96 * se) - 1) * 100,
-                p = summary(m)$p.table[terms, 4])
+                p       = summary(m)$p.table[terms, 4],
+                p_label = ifelse(p < 0.001, "<0.001", formatC(p, format = "f", digits = 3)))
   # Wald test: plant_within = plant_between
   L <- setNames(rep(0, length(coef(m))), names(coef(m)))
   L[c("plant_within", "plant_between")] <- c(1, -1)
@@ -3796,37 +3804,55 @@ convert_wb_table <- function(m, terms = c("plant_within", "plant_between",
 }
 
 wb_eff <- convert_wb_table(m_eff_wb)
+wb_rich <- convert_wb_table(m_rich_wb)
+
 wb_eff
+wb_rich 
 attr(wb_eff, "p_within_eq_between")
 
-# END HERE  - need to understand what is planted within vs between!! I do not really follow - make a work example
+
 
 # SAR plot illustration ----------------------------------------
+
+get_scale_sar <- function(nm) {
+  d <- as.data.frame(emmeans::emmeans(fin.models.all_spatial[[nm]],
+                                      ~ level, type = "response"))
+  vc <- intersect(c("response", "rate", "prob"), names(d))[1]
+  lo <- intersect(c("lower.CL", "asymp.LCL"), names(d))[1]
+  hi <- intersect(c("upper.CL", "asymp.UCL"), names(d))[1]
+  data.frame(metric = nm, level = as.character(d$level),
+             val = d[[vc]], lo = d[[lo]], hi = d[[hi]])
+}
+sc_sar  <- dplyr::bind_rows(get_scale_sar("rich"), get_scale_sar("eff"))
+gv_sar  <- function(m, l) sc_sar$val[sc_sar$metric == m & sc_sar$level == l]
+
+ci_df <- sc_sar %>%
+  mutate(area  = ifelse(level == "subplot", 4, 20),
+         x     = ifelse(metric == "rich", area / 1.08, area * 1.08),
+         label = ifelse(metric == "rich", "Species richness", "Effective species"))
 
 # SAR predicted curve: S = c * A^z, z = 0.25
 # Anchor c so that predicted S at 4m2 matches your subplot richness baseline (1.3)
 # S = c * A^0.25 -> c = S / A^0.25 = 1.3 / 4^0.25 = 1.3 / 1.414 = 0.919
-c_val <- 1.3 / 4^0.25
+#c_val <- 1.3 / 4^0.25
+c_val <- gv_sar("rich", "subplot") / 4^0.25
 
 # Predicted curve
-curve_df <- data.frame(area = seq(4, 1600, by = 1)) %>%
+curve_df <- data.frame(area = seq(4, 20, by = 0.1)) %>%
   mutate(predicted_richness = c_val * area^0.25)
-
 # Your observed values
 observed_df <- data.frame(
-  area    = c(4, 20, 1600),
-  value   = c(1.3, 3.1, NA),        # richness: subplot, plot, full plot (unknown)
-  eff     = c(1.5, 5.2, NA),        # effective species
-  label   = c("Subplot (4 m²)", "Plot (20 m²)", "Full plot (1600 m²)")
+  area  = c(4, 20),
+  value = c(gv("rich","subplot"), gv("rich","plot")),
+  eff   = c(gv("eff","subplot"),  gv("eff","plot"))
 )
 
 # Key reference points
 refs <- data.frame(
-  area      = c(4, 20, 1600),
+  area      = c(4, 20),
   predicted = c(c_val * 4^0.25,
-                c_val * 20^0.25,
-                c_val * 1600^0.25),
-  label     = c("4 m²", "20 m²", "1600 m²")
+                c_val * 20^0.25),
+  label     = c("4 m²", "20 m²")
 )
 
 # Plot
@@ -3835,31 +3861,36 @@ p_area_relationship <- ggplot() +
   geom_line(data = curve_df,
             aes(x = area, y = predicted_richness),
             color = "grey50", linewidth = 0.8, linetype = "dashed") +
-  # Predicted reference points
-  geom_point(data = refs,
-             aes(x = area, y = predicted),
-             shape = 1, size = 2, color = "grey40") +
+  geom_errorbar(data = ci_df, aes(x = x, ymin = lo, ymax = hi, colour = label),
+                width = 0.04, linewidth = 0.5) +
+  geom_point(data = ci_df, aes(x = x, y = val, shape = label, colour = label), size = 3) +
+  scale_colour_manual(name = "Observed",
+                      values = c("Species richness" = "#4393c3", "Effective species" = "#d73027")) +
+  # # Predicted reference points
+  # geom_point(data = refs,
+  #            aes(x = area, y = predicted),
+  #            shape = 1, size = 2, color = "grey40") +
   # Observed richness
-  geom_point(data = observed_df %>% filter(!is.na(value)),
-             aes(x = area, y = value, shape = "Species richness"),
-             size = 3, color = "#4393c3") +
-  # Observed effective species
-  geom_point(data = observed_df %>% filter(!is.na(eff)),
-             aes(x = area, y = eff, shape = "Effective species"),
-             size = 3, color = "#d73027") +
+  # geom_point(data = observed_df %>% filter(!is.na(value)),
+  #            aes(x = area, y = value, shape = "Species richness"),
+  #            size = 3, color = "#4393c3") +
+  # # Observed effective species
+  # geom_point(data = observed_df %>% filter(!is.na(eff)),
+  #            aes(x = area, y = eff, shape = "Effective species"),
+  #            size = 3, color = "#d73027") +
   # Reference lines
   geom_vline(xintercept = c(4, 20, 1600),
              linetype = "dotted", color = "grey70", linewidth = 0.4) +
   # Annotations
-  annotate("text", x = 4.5,    y = 4, label = "Subplot\n(4 m²)",
+  annotate("text", x = 4.5,    y = 5, label = "Subplot\n(4 m²)",
            size = 2.8, hjust = 0.5, color = "grey40") +
-  annotate("text", x = 20,   y = 4, label = "Plot\n(20 m²)",
+  annotate("text", x = 20,   y = 5, label = "Plot\n(20 m²)",
            size = 2.8, hjust = 0.5, color = "grey40") +
-  annotate("text", x = 1400, y = 4, label = "Full plot\nextend\n(1600 m²)",
-           size = 2.8, hjust = 0.5,   color = "grey40") +
+ # annotate("text", x = 1400, y = 4, label = "Full plot\nextend\n(1600 m²)",
+ #          size = 2.8, hjust = 0.5,   color = "grey40") +
   scale_x_log10(
-    breaks = c(4, 20, 100, 400, 1600),
-    labels = c("4", "20", "100", "400", "1600")
+    breaks = c(4, 20, 100, 400),
+    labels = c("4", "20", "100", "400")
   ) +
   scale_shape_manual(
     name   = "Observed",
@@ -3897,20 +3928,15 @@ saveRDS(fin.models.all, "outModel/final_gam_models_no_spatial.rds")
 # optional convenience: pre-tidied coefficients, so a plotting script
 # that only needs the bar-plot numbers doesn't have to load mgcv at all
 final_coefs <- purrr::imap_dfr(
-  saveRDS(fin.models.all_spatial, "outModel/final_gam_models.rds"),
+  fin.models.all_spatial,
   ~ broom::tidy(.x, parametric = TRUE) %>% mutate(model = .y)
 )
+
 write.csv(final_coefs, "outModel/final_gam_coefficients_spatial.csv", row.names = FALSE)
 
 # only needed if you also want to remake any spatial/cluster diagnostic
 # figure later without rerunning today's checks
 saveRDS(plot_coords, "outModel/plot_coords.rds")
-
-
-# and the comparison table you already built, so it's available without
-# needing both model lists loaded just to see the numbers
-write.csv(cluster_sensitivity_wide, "outModel/cluster_sensitivity_wide.csv", row.names = FALSE)
-
 
 
 
@@ -3981,7 +4007,8 @@ p_to_signif <- function(p) case_when(
   TRUE       ~ "n.s."
 )
 
-format_pval <- function(p) ifelse(is.na(p), NA, formatC(p, format = "f", digits = 3))
+format_pval <- function(p) ifelse(is.na(p), NA,
+                                  ifelse(p < 0.001, "<0.001", formatC(p, format = "f", digits = 3)))
 
 extract_gam_summary <- function(model, model_name) {
   s        <- summary(model)
@@ -3989,10 +4016,7 @@ extract_gam_summary <- function(model, model_name) {
   pval_col <- grep("Pr\\(>.*\\)", colnames(param), value = TRUE)
   param    <- rownames_to_column(param, "term")
   
-  intercept_val <- param %>%
-    filter(term == "(Intercept)") %>%
-    pull(Estimate) %>%
-    exp()
+ # intercept_val <- model$family$linkinv(coef(model)[["(Intercept)"]])
   
   param_clean <- param %>%
     filter(term != "(Intercept)") %>%
@@ -4012,9 +4036,12 @@ extract_gam_summary <- function(model, model_name) {
            pval_fmt   = format_pval(p.value),
            model      = model_name)
   
+  fam_label <- paste0(trimws(sub("\\(.*$", "", model$family$family)),
+                      " (", model$family$link, ")")
+  
   model_metrics <- tibble(
     model              = model_name,
-    response_intercept = intercept_val,
+    family             = fam_label,
     r_squared          = s$r.sq,
     deviance_explained = s$dev.expl,
     n_samples          = s$n
