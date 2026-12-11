@@ -4089,3 +4089,139 @@ tab_df(aic_structure_supp ,   # the supplement table built from aic_specs_final 
        title    = "Comparison of management structures (planting, browsing protection) per response",
        footnote = "All models: year, time since disturbance (smooth), plot random intercept and spatial smooth of coordinates; level (subplot/plot) in cross-scale models. ML fits. QAIC (c-hat from quasibinomial fits) is used for the binomial share models. R2 fixed only excludes the plot random effect and spatial smooth.",
        file     = "outTable/aic_all_models.doc")
+
+
+
+# check plots by dominant species - as Mohr
+# Dominant species: Mohr et al. (species with highest abundance; ties = "mixed") --------
+
+# 1) dominant species per unit (by = grouping columns: subplot or plot level)
+get_dominant <- function(d, by) {
+  d %>%
+    filter(!is.na(species), !species %in% c("", "ots1")) %>%
+    group_by(across(all_of(c(by, "species")))) %>%
+    summarise(stems = sum(n, na.rm = TRUE), .groups = "drop_last") %>%
+    filter(stems > 0) %>%
+    summarise(n_top = sum(stems == max(stems)),
+              dom   = if_else(n_top > 1, "mixed", species[which.max(stems)]),
+              .groups = "drop")
+}
+
+# time since disturbance per plot x year (for the models)
+tsd_plot <- dat_regen %>%
+  distinct(plot, year, time_snc_full_disturbance) %>%
+  mutate(plot = as.character(plot))
+
+# 2) subplot level: all subplots (incl. empty) + subplot management
+dom_sub <- dat_master_subplot %>%
+  mutate(plot = as.character(plot)) %>%
+  distinct(plot, subplot, year) %>%
+  left_join(get_dominant(dat_regen %>% mutate(plot = as.character(plot)),
+                         by = c("plot", "subplot", "year")),
+            by = c("plot", "subplot", "year")) %>%
+  mutate(dom = replace_na(dom, "no_regeneration")) %>%
+  left_join(mng_subplot_binary %>% mutate(plot = as.character(plot_id)) %>% select(-plot_id),
+            by = c("plot", "subplot", "year")) %>%
+  left_join(tsd_plot, by = c("plot", "year")) %>%
+  filter(!is.na(planting_bin), !is.na(anti_browsing_bin)) %>%      # drops the 26_134 rows
+  mutate(spruce_dom = as.integer(dom == "piab"),
+         plot_id = factor(plot), year_f = factor(year),
+         mng = case_when(planting_bin == 1 & anti_browsing_bin == 1 ~ "planted + protected",
+                         planting_bin == 1                          ~ "planted only",
+                         anti_browsing_bin == 1                     ~ "protected only",
+                         TRUE                                       ~ "none"),
+         mng = factor(mng, levels = c("none", "planted only", "protected only", "planted + protected")))
+
+# 3) plot level: Mohr-style management = recorded on >= 1 of the subplots
+dom_plot <- dat_regen %>% mutate(plot = as.character(plot)) %>%
+  distinct(plot, year) %>%
+  left_join(get_dominant(dat_regen %>% mutate(plot = as.character(plot)),
+                         by = c("plot", "year")),
+            by = c("plot", "year")) %>%
+  mutate(dom = replace_na(dom, "no_regeneration")) %>%
+  left_join(dom_sub %>% group_by(plot, year) %>%
+              summarise(planted_any   = as.integer(any(planting_bin == 1)),
+                        protected_any = as.integer(any(anti_browsing_bin == 1)),
+                        .groups = "drop"),
+            by = c("plot", "year")) %>%
+  left_join(tsd_plot, by = c("plot", "year")) %>%
+  left_join(both_levels_crossscale %>% filter(level == "plot") %>%
+              transmute(plot = as.character(plot_id), year,
+                        planting_intensity, anti_browsing_intensity),
+            by = c("plot", "year")) %>%
+  filter(!is.na(planted_any)) %>%
+  mutate(spruce_dom = as.integer(dom == "piab"),
+         plot_id = factor(plot), year_f = factor(year),
+         mng = case_when(planted_any == 1 & protected_any == 1 ~ "planted + protected",
+                         planted_any == 1                      ~ "planted only",
+                         protected_any == 1                    ~ "protected only",
+                         TRUE                                  ~ "none"),
+         mng = factor(mng, levels = c("none", "planted only", "protected only", "planted + protected")))
+
+# 4) share of spruce-dominated units per management class
+summ_dom <- function(d, ...) {
+  d %>% group_by(...) %>%
+    summarise(n          = n(),
+              n_empty    = sum(dom == "no_regeneration"),
+              n_mixed    = sum(dom == "mixed"),
+              n_spruce   = sum(dom == "piab"),
+              pct_spruce_all      = round(100 * n_spruce / n, 1),                # of all units
+              pct_spruce_nonempty = round(100 * n_spruce / (n - n_empty), 1),    # of units with regeneration
+              .groups = "drop")
+}
+
+summ_dom(dom_sub,  mng)
+summ_dom(dom_plot, mng)
+summ_dom(dom_sub,  planting_bin)
+summ_dom(dom_plot, planted_any)
+summ_dom(dom_plot, year)          # 2023 vs 2025
+
+# what dominates instead (all classes, plot level)
+dom_plot %>% count(mng, dom) %>% group_by(mng) %>%
+  mutate(pct = round(100 * n / sum(n), 1)) %>% arrange(mng, desc(n)) %>% print(n = 40)
+
+# 5) models: P(spruce dominant | regeneration present), plot random effect
+m_dom_sub <- gam(spruce_dom ~ planting_bin + anti_browsing_bin + year_f +
+                   s(time_snc_full_disturbance, k = 4) + s(plot_id, bs = "re"),
+                 data = dom_sub %>% filter(dom != "no_regeneration"),
+                 family = binomial, method = "REML")
+
+m_dom_plot <- gam(spruce_dom ~ planting_intensity + anti_browsing_intensity + year_f +
+                    s(time_snc_full_disturbance, k = 4) + s(plot_id, bs = "re"),
+                  data = dom_plot %>% filter(dom != "no_regeneration"),
+                  family = binomial, method = "REML")
+
+summary(m_dom_sub)$p.table
+summary(m_dom_plot)$p.table
+# odds ratios + CI
+or_tab <- function(m, terms) {
+  b <- coef(m)[terms]; se <- sqrt(diag(vcov(m)))[terms]
+  tibble(term = terms, OR = exp(b), lo = exp(b - 1.96 * se), hi = exp(b + 1.96 * se),
+         p = summary(m)$p.table[terms, 4])
+}
+or_tab(m_dom_sub,  c("planting_bin", "anti_browsing_bin"))
+or_tab(m_dom_plot, c("planting_intensity", "anti_browsing_intensity"))
+
+# 6) quick figure
+mng_colors <- c("none"                = "#d9d9d9",   # grey: unmanaged
+                "planted only"        = "#8073ac",   # purple
+                "protected only"      = "#4393c3",   # blue
+                "planted + protected" = "#1a5c1a")   # dark green
+
+p_dom <- bind_rows(summ_dom(dom_sub,  mng) %>% mutate(scale = "Subplot (4 m²)"),
+                   summ_dom(dom_plot, mng) %>% mutate(scale = "Plot (20 m²)")) %>%
+  mutate(scale = factor(scale, levels = c("Subplot (4 m²)", "Plot (20 m²)"))) %>%
+  ggplot(aes(mng, pct_spruce_nonempty, fill = mng)) +      # non-empty denominator
+  geom_col(width = 0.6, colour = "black", linewidth = 0.4) +
+  geom_text(aes(label = paste0("n=", n - n_empty)), vjust = -0.4, size = 2.5) +
+  scale_fill_manual(values = mng_colors, guide = "none") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
+  facet_wrap(~ scale) +
+  labs(x = NULL, y = "Units dominated by Norway spruce [%]") +
+  theme_paper() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1),
+        strip.background = element_blank())
+p_dom
+
+ggsave("outFigsCZ/p_spruce_dominance.png", p_dom,
+       width = 5, height = 3, dpi = 300, bg = "white")
