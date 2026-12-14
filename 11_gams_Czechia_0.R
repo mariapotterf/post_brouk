@@ -72,6 +72,9 @@ nrow(sub_df_cz)
 
 
 
+
+
+
 # data with individual species per subplot and plots each species, the mature trees are already removed 
 # contains ALL plots: overlapping and no overlapping ones
 dat_regen <- fread("outData/dat_regen_species_all_countries.csv") %>%
@@ -1369,7 +1372,7 @@ p_species_composition
 
 
 
-library(patchwork)
+
 
 # align the axis
 
@@ -1720,6 +1723,13 @@ p_management_bin_plot <- mng_sub_conv_plot %>%
   )
 
 p_management_bin_plot
+
+
+ggsave("outFigsCZ/p_management_bin_plot.png",
+       p_management_bin_plot,
+       width = 7, height = 3.5, device = "png", bg = "white")
+
+
 
 
 p_management_intensity_plot <- mng_shifted %>% 
@@ -2139,13 +2149,7 @@ both_levels_crossscale <- both_levels_cz %>%
       level == "subplot" & is.na(anti_browsing_bin)  ~ as.numeric(anti_browsing_intensity > 0),
       level == "plot"                                 ~ anti_browsing_intensity,
       TRUE                                            ~ anti_browsing_intensity
-    )#,
-  #  grndwrk_pred = case_when(
-  #    level == "subplot" & !is.na(grndwrk_bin) ~ as.numeric(grndwrk_bin),
-  #    level == "subplot" & is.na(grndwrk_bin)  ~ as.numeric(grndwrk_intensity > 0),
-  #    level == "plot"                           ~ grndwrk_intensity,
-   #   TRUE                                      ~ grndwrk_intensity
-   # )
+    )
   )
 
 # if plots are empty, change the placeholder to be NA 
@@ -2329,8 +2333,21 @@ nrow(plot_coords)          # should be 209 unique plots (208 + 26_134)
 anyNA(plot_coords)         # FALSE
 
 
-# helper: add plot coordinates to a data frame
-# ── helper: add plot coordinates to a data frame
+# add elevation data
+# 1) plot_coords already exists above this point -------------------------------------------
+# elevation at plot centres
+dem              <- terra::rast("raw/dem/dem_Czechia.tif")
+pc_v             <- terra::vect(plot_coords, geom = c("x", "y"), crs = "EPSG:3035")
+plot_coords$elev <- terra::extract(dem, terra::project(pc_v, terra::crs(dem)))[, 2]
+
+summary(plot_coords$elev)          # expect ~210-837 m
+anyNA(plot_coords$elev)            # FALSE
+
+plot_coords <- plot_coords %>%
+  mutate(elev_100 = (elev - mean(elev, na.rm = TRUE)) / 100)   # centred, per 100 m
+
+# 2) helpers ---------------------------------------------------------------------------------
+# add plot coordinates (only if x, y are missing)
 add_xy <- function(d) {
   if (all(c("x", "y") %in% names(d))) return(d)
   d %>%
@@ -2338,14 +2355,23 @@ add_xy <- function(d) {
     left_join(plot_coords %>% transmute(.plot_key = as.character(plot_id), x, y),
               by = ".plot_key") %>%
     select(-.plot_key)
-  
 }
 
+# add centred elevation (per 100 m) to any data frame with plot_id
+add_elev <- function(d) {
+  if ("elev_100" %in% names(d)) return(d)
+  d %>%
+    mutate(.plot_key = as.character(plot_id)) %>%
+    left_join(plot_coords %>% transmute(.plot_key = as.character(plot_id), elev_100),
+              by = ".plot_key") %>%
+    select(-.plot_key)
+}
 
+# 3) add elevation to the datasets built earlier in the script ----------------------------------
+both_levels_crossscale <- add_elev(both_levels_crossscale)
+df_beta_bray_model     <- add_elev(df_beta_bray_model)
 
-# include new data for binomial distribution - better representative that shares, as it takes into account the stem density
-# test binomial counts - to have the number of stems, instead of just share of stems? (in share, we are missing the counts)
-# hence, binomial like this should be better models, and looks better on appraise
+# 4) binomial share data ---------------------------------------------------------------------------
 df_share_counts <- func_stems_base_all %>%
   filter(total_stems > 0) %>%
   mutate(plot_id = factor(plot), year_f = factor(year),
@@ -2354,23 +2380,31 @@ df_share_counts <- func_stems_base_all %>%
   left_join(both_levels_cz %>% filter(level == "plot") %>%
               select(plot_id, year, planting_intensity, anti_browsing_intensity) %>% distinct(),
             by = c("plot_id", "year")) %>%
-  add_xy()
+  add_xy() %>%
+  add_elev()
+
+
+
 
 fit_share_binomial <- function(stems_col, k_tsd = 4, spatial = TRUE, k_spatial = 20) {
   spatial_part <- if (spatial) paste0(" + s(x, y, bs = 'tp', k = ", k_spatial, ")") else ""
   f <- as.formula(paste0("cbind(", stems_col, ", total_stems - ", stems_col, ") ~ ",
-                         "planting_intensity + anti_browsing_intensity + ",
+                         "planting_intensity + anti_browsing_intensity + elev_100 + ",
                          "s(time_snc_full_disturbance, k = ", k_tsd, ") + ",
                          "year_f + s(plot_id, bs = 're')", spatial_part))
   do.call(mgcv::gam, list(formula = f, data = df_share_counts,
                           family = quasibinomial(), method = "REML"))
 }
 
-# with spatial smooth (final models)
+
+
+# 5) check: all must be 0
+sapply(list(cross = both_levels_crossscale, bray = df_beta_bray_model, share = df_share_counts),
+       function(d) sum(is.na(d$elev_100)))
+
+# 6) share models (your fit_share_binomial() stays exactly as you have it, with elev_100)
 m_spruce_binom   <- fit_share_binomial("stems_spruce",         spatial = TRUE)
 m_tolerant_binom <- fit_share_binomial("stems_more_tolerant",  spatial = TRUE)
-
-# without spatial smooth (for the supplement comparison)
 m_spruce_binom_nospatial   <- fit_share_binomial("stems_spruce",         spatial = FALSE)
 m_tolerant_binom_nospatial <- fit_share_binomial("stems_more_tolerant",  spatial = FALSE)
 
@@ -2379,125 +2413,7 @@ m_tolerant_binom_nospatial <- fit_share_binomial("stems_more_tolerant",  spatial
 
 
 
-# # ── Refit with ML for fair AIC comparison : at cross-levels ────────────────────────────────────
-# compare_mng_aic <- function(response, data, family, k_tsd = 4) {
-#   
-#   base_formula <- as.formula(paste0(
-#     response, " ~ year_f + level +",    # grndwrk_pred - remove ground work from predictors
-#     "s(time_snc_full_disturbance, k =", k_tsd, ") +",
-#     "s(plot_id, bs = 're')"
-#   ))
-#   
-#   m_both <- gam(update(base_formula, . ~ . + planting_pred + browsing_pred),
-#                 data = data, family = family, method = "ML")
-#   m_inter <- gam(update(base_formula, . ~ . + planting_pred * browsing_pred),
-#                  data = data, family = family, method = "ML")
-#   m_plant <- gam(update(base_formula, . ~ . + planting_pred),
-#                  data = data, family = family, method = "ML")
-#   m_browse <- gam(update(base_formula, . ~ . + browsing_pred),
-#                   data = data, family = family, method = "ML")
-#   m_none  <- gam(base_formula,
-#                  data = data, family = family, method = "ML")
-#   
-#   tibble(
-#     response = response,
-#     model    = c("both", "interaction", "plant_only", 
-#                  "browse_only", "none"),
-#     AIC      = c(AIC(m_both), 
-#                  AIC(m_inter), 
-#                  AIC(m_plant),
-#                  AIC(m_browse), 
-#                  AIC(m_none)),
-#   ) %>%
-#     mutate(
-#       delta_AIC = AIC - min(AIC),
-#       best      = delta_AIC < 2
-#     ) %>%
-#     arrange(AIC)
-# }
-# 
-# ### ── Run for each response Plot and subplot level ─────────────────────────────────────────────────────
-# aic_results_cross <- bind_rows(
-#   compare_mng_aic("mean_hgt",
-#                   both_levels_crossscale %>% filter(mean_hgt < 6),
-#                   tw(link = "log"), k_tsd = 4),
-#   compare_mng_aic("cv_hgt_pos",
-#                   both_levels_crossscale,
-#                   tw(link = "log"), k_tsd = 7),
-#   compare_mng_aic("effective_numbers",
-#                   both_levels_crossscale,
-#                   tw(link = "log"), k_tsd = 3),
-#   compare_mng_aic("sp_richness",
-#                   both_levels_crossscale,
-#                   nb(link = "log"),  k_tsd = 7)
-# )
-# 
-# aic_results_cross %>%
-#   select(response, model, AIC, delta_AIC, best) %>%
-#   print(n = Inf)
-# # 
-# #   distinct()
-# 
-# #####  AIC comparison - plot level ---------------------
-# compare_mng_aic_plot <- function(response, data, family, k_tsd = 4) {
-#     base_formula <- as.formula(paste0(
-#       response, " ~ year_f +",
-#       "s(time_snc_full_disturbance, k =", k_tsd, ") +",
-#       "s(plot_id, bs = 're')"
-#     ))
-#     
-#     m_inter  <- gam(update(base_formula, . ~ . + planting_intensity * anti_browsing_intensity ),
-#                     data = data, family = family, method = "ML")
-#     m_both   <- gam(update(base_formula, . ~ . + planting_intensity + anti_browsing_intensity ),
-#                     data = data, family = family, method = "ML")
-#     m_plant  <- gam(update(base_formula, . ~ . + planting_intensity ),
-#                     data = data, family = family, method = "ML")
-#     m_browse <- gam(update(base_formula, . ~ . + anti_browsing_intensity ),
-#                     data = data, family = family, method = "ML")
-#     # m_grndwrk <- gam(update(base_formula, . ~ . ),
-#     #                  data = data, family = family, method = "ML")
-#      m_none   <- gam(base_formula, data = data, family = family, method = "ML")
-#     
-#     tibble(
-#       model = c("interaction", "both", "plant_only", 
-#                 "browse_only", #"grndwrk_only", 
-#                 "none"),
-#       AIC   = c(AIC(m_inter), AIC(m_both), AIC(m_plant),
-#                 AIC(m_browse), #AIC(m_grndwrk), 
-#                 AIC(m_none))
-#     ) %>%
-#       mutate(
-#         delta_AIC = AIC - min(AIC),
-#         best      = delta_AIC < 2
-#       ) %>%
-#       arrange(AIC)
-#   }
-# # run
-# # AIC for all three plot-level responses
-# aic_adapted      <- compare_mng_aic_plot("share_more_tolerant_adj",  share_more_tolerant_plot, betar(),   k_tsd = 4)
-# aic_spruce       <- compare_mng_aic_plot("spruce_share_adj",   spruce_share_plot,  betar(),   k_tsd = 4)
-# aic_beta         <- compare_mng_aic_plot("beta_jaccard_mean",  plot_df_cz,         gaussian(), k_tsd = 3)
-# aic_beta_bray    <- compare_mng_aic_plot("beta_bray_clamped ",  df_beta_bray_model,  betar(), k_tsd = 3)
-# 
-# 
-# #   
-# aic_adapted
-# aic_spruce
-# aic_beta
-# aic_beta_bray
-# # 
-
-
-
-
-# Run AIC across all models, for cross scale and only plot level
-
-# replace terms for binomial model
-share_args <- list(planting_term = "planting_intensity", 
-                   browsing_term = "anti_browsing_intensity",
-                   fixed_terms = "year_f", 
-                   scale_label = "plot")
-
+# Run AIC across all models, for cross scale and only plot level ---------------
 # ── helper: one ML fit, keeping warnings 
 fit_one_ml <- function(formula_obj, data, family) {
   warning_collected <- character(0)
@@ -2608,9 +2524,17 @@ compare_mng_structure <- function(response, data, family,
 }
 
 # ── run all seven responses, without and with the spatial smooth 
-cross_args <- list(planting_term = "planting_pred", browsing_term = "browsing_pred",
-                   fixed_terms = c("year_f", "level"), scale_label = "cross-scale")
-plot_args  <- list(planting_term = "planting_intensity", browsing_term = "anti_browsing_intensity",
+# ── run all seven responses, without and with the spatial smooth
+cross_args <- list(planting_term = "planting_pred", 
+                   browsing_term = "browsing_pred",
+                   fixed_terms = c("year_f", "level", "elev_100"), 
+                   scale_label = "cross-scale")
+share_args <- list(planting_term = "planting_intensity", 
+                   browsing_term = "anti_browsing_intensity",
+                   fixed_terms = c("year_f", "elev_100"), 
+                   scale_label = "plot")
+plot_args  <- list(planting_term = "planting_intensity", 
+                   browsing_term = "anti_browsing_intensity",
                    scale_label = "plot")
 
 aic_specs <- list(
@@ -2629,7 +2553,7 @@ aic_specs <- list(
          data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4), share_args),
   c(list(response = "beta_bray_clamped", data = df_beta_bray_model,
          family = betar(), k_tsd = NULL,
-         fixed_terms = c("year_f", "n_subplots_nonempty")), plot_args)
+         fixed_terms = c("year_f", "n_subplots_nonempty", "elev_100")), plot_args)
 )
 
 aic_runs <- purrr::map(c(FALSE, TRUE), function(use_spatial) {
@@ -2697,11 +2621,26 @@ aic_structure_supp <- aic_structure_table %>%
   arrange(Response, `Delta AIC`)
 print(aic_structure_supp, n = Inf)
 
-sjPlot::tab_df(aic_structure_supp,
-               title    = "Comparison of management structures (planting, browsing protection) per response",
-               footnote = "All models: year, time since disturbance (smooth), plot random intercept and spatial smooth of coordinates; level (subplot/plot) in cross-scale models. ML fits. QAIC (c-hat from quasibinomial fits) is used for the binomial share models. R2 fixed only excludes the plot random effect and spatial smooth.",
-               file     = "outTable/aic_management_structure.doc")
+resp_lab <- c(mean_hgt = "Mean height", cv_hgt_pos = "CV of height",
+              effective_numbers = "Effective species", sp_richness = "Species richness",
+              beta_bray_clamped = "Bray-Curtis dissimilarity",
+              tolerant_share_binom = "Drought-tolerant share",
+              spruce_share_binom = "Norway spruce share")
 
+aic_structure_supp <- aic_structure_supp %>%
+  mutate(Response = factor(recode(Response, !!!resp_lab), levels = resp_lab)) %>%
+  arrange(Response, `Delta AIC`)
+
+sjPlot::tab_df(aic_structure_supp,
+               title = paste0("Comparison of management structures (planting, browsing protection) per response. ",
+                              "All models include year, elevation (linear, per 100 m, centred), time since disturbance (smooth), ",
+                              "a plot random intercept and a spatial smooth of plot coordinates; cross-scale models additionally include ",
+                              "level (subplot/plot), and the Bray-Curtis model the number of non-empty subplots. ",
+                              "ML fits. QAIC (c-hat from quasibinomial fits) is used for the share models; ",
+                              "AIC of the quasi-Poisson richness model uses the Poisson likelihood. ",
+                              "R2 fixed only excludes the plot random effect and spatial smooth."),
+               footnote = NULL,
+               file = "outTable/aic_all_models.doc")
 
 #dir.create("outTable", showWarnings = FALSE)
 write.csv(aic_structure_table, "outTable/aic_management_structure_all.csv", row.names = FALSE)
@@ -2726,7 +2665,7 @@ write.csv(lrt_structure_table, "outTable/lrt_management_structure_all.csv", row.
 ### Refit GAMs with cross-scale management predictors  ---------------------------
 gam_mean_hgt_cross <- gam(
   mean_hgt ~
-    planting_pred + browsing_pred +
+    planting_pred + browsing_pred + elev_100 +
     s(time_snc_full_disturbance, k = 4) +
     #grndwrk_pred + 
     year_f + level +
@@ -2737,13 +2676,14 @@ gam_mean_hgt_cross <- gam(
 )
 
 appraise(gam_mean_hgt_cross)
+plot(gam_mean_hgt_cross, page = 1)
 summary(gam_mean_hgt_cross)
 
 #plot(gam_mean_hgt_cross, page = 1)
 
 gam_cv_hgt_pos_cross <- gam(
   cv_hgt_pos ~
-    planting_pred + browsing_pred +
+    planting_pred + browsing_pred + elev_100 +
     s(time_snc_full_disturbance, k = 6) +
     #grndwrk_pred + 
     year_f + level +
@@ -2754,21 +2694,6 @@ gam_cv_hgt_pos_cross <- gam(
 )
 
 
-gam_cv_hgt_pos_cross_tw <- gam(
-  cv_hgt_pos ~
-    planting_pred + browsing_pred +
-    s(time_snc_full_disturbance, k = 6) +
-    #grndwrk_pred + 
-    year_f + level +
-    s(plot_id, bs = "re"),
-  data   = both_levels_crossscale,
-  family = tw(link = "log"),
-  method = "REML"
-)
-
-summary(gam_cv_hgt_pos_cross_tw)
-appraise(gam_cv_hgt_pos_cross_tw)
-
 
 appraise(gam_cv_hgt_pos_cross)
 summary(gam_cv_hgt_pos_cross)
@@ -2776,7 +2701,7 @@ draw(gam_cv_hgt_pos_cross)
 
 gam_eff_cross <- gam(
   effective_numbers ~
-    planting_pred + browsing_pred +
+    planting_pred + browsing_pred + elev_100 +
     s(time_snc_full_disturbance, k = 3) +
     #grndwrk_pred + 
     year_f + level +
@@ -2793,7 +2718,7 @@ appraise(gam_eff_cross)
 
 gam_rich_cross <- gam(
   sp_richness ~
-    planting_pred + browsing_pred +
+    planting_pred + browsing_pred +elev_100 +
     s(time_snc_full_disturbance, k = 6) +
     #grndwrk_pred + 
     year_f + level +
@@ -2804,108 +2729,6 @@ gam_rich_cross <- gam(
 )
 appraise(gam_rich_cross)
 summary(gam_rich_cross)
-
-## Plot level: Beta diversity (Jaccard)
-m_beta_add <- mgcv::gam(
-  beta_jaccard_mean ~
-    time_snc_full_disturbance +
-    planting_intensity + anti_browsing_intensity +
-    #grndwrk_intensity + 
-    year_f +
-    s(plot_id, bs = "re"),
-  data   = plot_df_cz,
-  method = "REML"
-)
-
-## Plot level: Beta diversity (Jaccard)
-m_beta_bray <- mgcv::gam(
-  beta_bray_mean  ~
-    time_snc_full_disturbance +
-    planting_intensity + anti_browsing_intensity +
-    #grndwrk_intensity + 
-    year_f +
-    s(plot_id, bs = "re"),
-  data   = df_beta_bray_model,
-  family = betar(),
-  method = "REML"
-)
-
-m_beta_bray_clamped <- mgcv::gam(
-  beta_bray_clamped  ~
-    time_snc_full_disturbance +
-    planting_intensity + anti_browsing_intensity +
-    #grndwrk_intensity + 
-    year_f +
-    s(plot_id, bs = "re"),
-  data   = df_beta_bray_model,
-  family = betar(),
-  method = "REML"
-)
-
-m_beta_bray_clamped_cov <- mgcv::gam(
-  beta_bray_clamped  ~
-    time_snc_full_disturbance +
-    planting_intensity + anti_browsing_intensity +
-    #grndwrk_intensity + 
-    n_subplots_nonempty +
-    year_f +
-    s(plot_id, bs = "re"),
-  data   = df_beta_bray_model,
-  family = betar(),
-  method = "REML"
-)
-
-summary(m_beta_bray)
-summary(m_beta_bray_clamped)
-summary(m_beta_bray_clamped_cov)
-
-# diversty is affected by the number of non empty subplots per plot - YES - hence, include teh number of 
-# non empty subplots per plot in my model
-broom::tidy(m_beta_bray, parametric = TRUE) %>% filter(term == "planting_intensity")
-broom::tidy(m_beta_bray_clamped, parametric = TRUE) %>% filter(term == "planting_intensity")
-broom::tidy(m_beta_bray_clamped_cov, parametric = TRUE) %>% filter(term == "planting_intensity")
-
-cor.test(~ planting_intensity + n_subplots_nonempty, data = df_beta_bray_model, method = "spearman")
-emmeans::emmeans(m_beta_bray_clamped_cov, ~ planting_intensity,
-                 at = list(planting_intensity = c(0, 1)), type = "response")
-
-
-# get confidence interval
-emm_beta_bray_planting <- emmeans::emmeans(m_beta_bray_clamped_cov, ~ planting_intensity,
-                                           at = list(planting_intensity = c(0, 1)), type = "response")
-pairs(emmeans::regrid(emm_beta_bray_planting), reverse = TRUE, infer = TRUE)
-
-
-gam_spruce <- gam(
-  spruce_share_adj ~
-    planting_intensity + anti_browsing_intensity +
-    s(time_snc_full_disturbance, k = 4) +
-    #grndwrk_intensity + 
-    year_f +
-    s(plot_id, bs = "re"),
-  data   = spruce_share_plot,
-  family = betar(),
-  method = "REML"
-)
-
-summary(gam_spruce)
-appraise(gam_spruce)
-
-
-gam_adapted <- gam(
-  share_more_tolerant_adj ~
-    planting_intensity + anti_browsing_intensity +
-    s(time_snc_full_disturbance, k = 4) +
-    #grndwrk_intensity + 
-    year_f +
-    s(plot_id, bs = "re"),
-  data   = share_more_tolerant_plot,
-  family = betar(),          # built into mgcv
-  method = "REML"
-)
-
-summary(gam_adapted)
-appraise(gam_adapted)
 
 
 
@@ -4225,3 +4048,63 @@ p_dom
 
 ggsave("outFigsCZ/p_spruce_dominance.png", p_dom,
        width = 5, height = 3, dpi = 300, bg = "white")
+
+
+
+
+# get elevation and rerun models ---------------------------------------------------------
+
+# is elevation related to management? (plot-survey level)
+chk <- both_levels_crossscale %>%
+  filter(level == "plot") %>%
+  mutate(plot_chr = as.character(plot_id)) %>%
+  left_join(plot_coords %>% transmute(plot_chr = as.character(plot_id), elev, elev_100), by = "plot_chr")
+
+cor.test(~ planting_intensity + elev,         data = chk, method = "spearman")
+cor.test(~ anti_browsing_intensity + elev,    data = chk, method = "spearman")
+cor.test(~ spruce_share + elev,               data = chk, method = "spearman")
+
+
+
+# four variants per response: base (no spatial), + elevation, + s(x,y), + both ----------
+dat_list <- list(hgt = d_hgt, cvpos = d_cross, eff = d_cross, rich = d_cross,
+                 beta_bray = d_bray, adapt = d_share, spruce = d_share)
+
+variants <- purrr::imap(dat_list, function(d, nm) {
+  m_base <- fin.models.all[[nm]]                       # no s(x,y)
+  list(base      = m_base,
+       elev      = update(m_base, . ~ . + elev_s, data = d),
+       spatial   = fin.models.all_spatial[[nm]],      # s(x,y), no elevation
+       spat_elev = models_elev[[nm]])                 # both
+})
+
+# 1) management contrasts under each variant
+ratio_var <- purrr::imap_dfr(variants, function(vv, nm)
+  purrr::imap_dfr(vv, function(m, vn)
+    bind_rows(get_mng_ratio(m, nm, "planting_intensity"),
+              get_mng_ratio(m, nm, "anti_browsing_intensity")) %>% mutate(variant = vn)))
+
+ratio_var %>%
+  select(model, focal_term, variant, estimate_pct, p_contrast) %>%
+  mutate(txt = sprintf("%+.0f%% (p=%.3f)", estimate_pct, p_contrast)) %>%
+  select(-estimate_pct, -p_contrast) %>%
+  pivot_wider(names_from = variant, values_from = txt) %>%
+  arrange(focal_term, model) %>% print(n = Inf, width = Inf)
+
+# 2) is elevation itself related to the responses (without vs with s(x,y))?
+purrr::imap_dfr(variants, function(vv, nm)
+  purrr::imap_dfr(vv[c("elev", "spat_elev")], function(m, vn)
+    broom::tidy(m, parametric = TRUE) %>% filter(term == "elev_s") %>% mutate(variant = vn))
+  , .id = "model") %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+# 3) how much do elevation and s(x,y) overlap? (values near 1 = they carry the same information)
+purrr::imap(variants, ~ round(mgcv::concurvity(.x$spat_elev, full = FALSE)$worst["para", ], 2))
+# (read the row "elev_s" or look at the s(x,y) column of the full matrix)
+
+# 4) AIC (ML) for the non-quasi models; the two share models use quasi-binomial -> AIC is NA
+aic_var <- purrr::imap_dfr(variants[c("hgt", "cvpos", "eff", "rich", "beta_bray")], function(vv, nm)
+  tibble(model = nm, variant = names(vv),
+         AIC = purrr::map_dbl(vv, ~ AIC(update(.x, method = "ML")))) %>%
+    mutate(dAIC = AIC - min(AIC)))
+aic_var %>% mutate(across(where(is.numeric), ~ round(.x, 1)))
