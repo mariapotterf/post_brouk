@@ -1936,6 +1936,67 @@ plot_df_cz %>%
     median_jaccard = median(beta_jaccard_mean, na.rm = TRUE)
   )
 
+
+### Managemnet - contingency table ------------------------------------------
+
+sub_ct <- both_levels_cz %>%
+  filter(level == "subplot") %>%
+  mutate(
+    planting = if_else(planting_intensity > 0, "Planting", "No planting"),
+    browsing = if_else(anti_browsing_intensity > 0, "Browsing protection", "No browsing protection")
+  ) %>%
+  count(planting, browsing, name = "n") %>%
+  mutate(
+    share = round(100 * n / sum(n), 1),
+    `n (share %)` = paste0(n, " (", share, "%)")
+  )
+
+# 2 x 2 table with row/column totals
+tab_sub <- sub_ct %>%
+  select(planting, browsing, `n (share %)`) %>%
+  pivot_wider(names_from = browsing, values_from = `n (share %)`) %>%
+  left_join(
+    sub_ct %>% group_by(planting) %>%
+      summarise(Total = paste0(sum(n), " (", round(100*sum(n)/sum(sub_ct$n), 1), "%)")),
+    by = "planting"
+  ) %>%
+  rename(` ` = planting)
+
+# add column totals row
+tot <- sub_ct %>% group_by(browsing) %>%
+  summarise(v = paste0(sum(n), " (", round(100*sum(n)/sum(sub_ct$n), 1), "%)")) %>%
+  pivot_wider(names_from = browsing, values_from = v) %>%
+  mutate(` ` = "Total", Total = paste0(sum(sub_ct$n), " (100%)"))
+
+tab_sub <- bind_rows(tab_sub, tot)
+tab_sub
+tab_nice <- tab_sub %>%
+  transmute(
+    Planting = c("Yes", "No", "Total")[match(` `, c("Planting", "No planting", "Total"))],
+    Yes   = `Browsing protection`,
+    No    = `No browsing protection`,
+    Total = Total
+  ) %>%
+  arrange(factor(Planting, levels = c("Yes", "No", "Total")))
+
+library(flextable)
+b_thick <- flextable::fp_border_default(width = 1.5)
+b_thin  <- flextable::fp_border_default(width = 0.75)
+
+ft <- flextable(tab_nice) %>%
+  add_header_row(values = c("", "Browsing protection", ""), colwidths = c(1, 2, 1)) %>%
+  set_header_labels(Planting = "Planting") %>%
+  align(align = "center", part = "all") %>%
+  align(j = 1, align = "left", part = "body") %>%
+  bold(part = "header") %>%
+  bold(i = 3, part = "body") %>%
+  bold(j = 4, part = "body") %>%
+  hline_top(border = b_thick, part = "all") %>%
+  hline_bottom(border = b_thick, part = "body") %>%
+  hline(i = 1, border = b_thin, part = "header") %>%
+  autofit()
+
+save_as_docx(ft, path = "outTable/subplot_management_contingency.docx")
 ## Compare how plots changed between 2023 and 2025 -----------------------------------
 
 # variables to show (names = columns in plot_df_cz, values = panel titles)
@@ -2409,7 +2470,55 @@ m_spruce_binom_nospatial   <- fit_share_binomial("stems_spruce",         spatial
 m_tolerant_binom_nospatial <- fit_share_binomial("stems_more_tolerant",  spatial = FALSE)
 
 
+# contrast along management edges (eg, i have very few plots that are only protected, but not planted)
+library(emmeans)
+# planting 0 -> 1 at NO browsing protection (bottom edge, dense at both ends)
+emmeans(fin.models.all_spatial$spruce, ~ planting_intensity,
+        at = list(planting_intensity = c(0, 1), anti_browsing_intensity = 0),
+        type = "response") |> pairs(reverse = TRUE, type = "response")
 
+# browsing 0 -> 1 at FULL planting (right edge)
+emmeans(fin.models.all_spatial$spruce, ~ anti_browsing_intensity,
+        at = list(anti_browsing_intensity = c(0, 1), planting_intensity = 1),
+        type = "response") |> pairs(reverse = TRUE, type = "response")
+
+
+spruce_plot_df <- df_share_counts %>%
+  mutate(share = 100 * stems_spruce / total_stems) %>%
+  select(plot_id, year_f, share, planting_intensity, anti_browsing_intensity) %>%
+  pivot_longer(c(planting_intensity, anti_browsing_intensity),
+               names_to = "measure", values_to = "intensity") %>%
+  mutate(
+    measure   = recode(measure, planting_intensity = "Planting",
+                       anti_browsing_intensity = "Browsing protection"),
+    intensity = factor(round(intensity, 1))
+  )
+
+
+df_share_counts |> 
+ filter(planting_intensity == 0.5) |> 
+  View()
+
+p_spruce_by_intensity <- spruce_plot_df |> 
+  mutate(
+    intensity = as.numeric(as.character(intensity)),
+    intensity = if_else(near(intensity, 0.5), 0.4, intensity),
+    intensity = if_else(near(intensity, 0.75), 0.6, intensity),
+    intensity = factor(round(intensity, 1))
+  ) |> 
+  ggplot(aes(intensity, share)) +
+  geom_boxplot(outlier.shape = NA, fill = "grey90", width = 0.6) +
+  geom_jitter(width = 0.15, height = 0, alpha = 0.5, size = 1.3, colour = "darkgreen") +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 2, fill = "red") +
+  stat_summary(fun.data = function(x) data.frame(y = 108, label = length(x)), geom = "text", size = 3) +
+  facet_wrap(~ measure, nrow = 1) +
+  coord_cartesian(ylim = c(0, 110)) +
+  labs(x = "Management intensity (share of subplots managed)",
+       y = "Norway spruce share [%]") +
+  theme_paper()
+
+ggsave("outFigsCZ/p_spruce_by_intensity.png", p_spruce_by_intensity,
+       width = 7, height = 3.5, dpi = 300, bg = "white")
 
 
 
@@ -2731,7 +2840,53 @@ appraise(gam_rich_cross)
 summary(gam_rich_cross)
 
 
+## Plot level: Bray-Curtis dissimilarity (final model) - clamped - all values as squaeezed to 0.001 and 0.999 (no 1 or 0)
+m_beta_bray_clamped_cov <- mgcv::gam(
+  beta_bray_clamped ~
+    time_snc_full_disturbance +
+    planting_intensity + anti_browsing_intensity +
+    n_subplots_nonempty + elev_100 +
+    year_f +
+    s(plot_id, bs = "re"),
+  data   = df_beta_bray_model,
+  family = betar(),
+  method = "REML"
+)
+summary(m_beta_bray_clamped_cov)
+appraise(m_beta_bray_clamped_cov)
 
+# the number of non-empty subplots affects dissimilarity -> kept as a covariate
+cor.test(~ planting_intensity + n_subplots_nonempty, data = df_beta_bray_model, method = "spearman")
+
+df_beta_bray_model %>%
+  summarise(n = n(),
+            at_0 = sum(beta_bray_mean <= 0.001, na.rm = TRUE),
+            at_1 = sum(beta_bray_mean >= 0.999, na.rm = TRUE))
+
+m_bray_noedge <- update(m_beta_bray_clamped_cov,
+                        data = df_beta_bray_model %>% filter(beta_bray_mean > 0.001, beta_bray_mean < 0.999))
+broom::tidy(m_bray_noedge, parametric = TRUE) %>%
+  filter(term %in% c("planting_intensity", "anti_browsing_intensity"))
+
+
+
+# is teh effect dependent on the wheather it has more subplots with signes of planting? - on clamping?
+# check with ordered beta 
+df_beta_bray_model <- df_beta_bray_model %>% mutate(bc_one = as.integer(beta_bray_mean >= 0.999))
+
+df_beta_bray_model %>% group_by(planted = planting_intensity > 0) %>%
+  summarise(n = n(), n_one = sum(bc_one), pct_one = round(100 * mean(bc_one), 1))
+
+df_beta_bray_model %>% group_by(n_subplots_nonempty) %>%
+  summarise(n = n(), pct_one = round(100 * mean(bc_one), 1))
+
+library(glmmTMB)       # needs glmmTMB >= 1.1.9
+m_bray_ord <- glmmTMB(beta_bray_mean ~ time_snc_full_disturbance + planting_intensity +
+                        anti_browsing_intensity + n_subplots_nonempty + elev_100 + year_f +
+                        (1 | plot_id),
+                      data = df_beta_bray_model, family = ordbeta())
+summary(m_bray_ord)
+# the results support the previous effect, hence, keep the smooth
 
 # ## Final model list
 fin.models.all <- list(
@@ -2739,12 +2894,9 @@ fin.models.all <- list(
   cvpos = gam_cv_hgt_pos_cross,
   eff   = gam_eff_cross,
   rich  = gam_rich_cross,
- # beta  = m_beta_add,
   beta_bray  = m_beta_bray_clamped_cov,
   adapt     = m_tolerant_binom_nospatial,
   spruce    = m_spruce_binom_nospatial
- # adapt = gam_adapted,  # gam_adapted_final
- # spruce = gam_spruce
 )
 
 lapply(fin.models.all, summary)
@@ -2825,6 +2977,8 @@ print(autocorr_all, n = Inf)
 # all models by adding detected clusters to see wheather the summary will change. 
 # having some degree of spatial autocorrelation can be accepted - the estimates are teh dsame, just CI can be wider
 
+# Refit models with spatial smooth --------------------------------------
+
 refit_with_spatial_smooth <- function(model, family_obj, k_spatial = 20) {
   dat <- model$model
   dat$plot_id_chr <- as.character(dat$plot_id)
@@ -2859,7 +3013,20 @@ fin.models.all_spatial <- models_with_spatial
 
 lapply(fin.models.all_spatial, summary)
 
-library(patchwork)
+# quickly check how the elevation looks like in significant models
+# check how the elevation look slike
+
+# 1) one-liner each: predicted share (response scale) along elevation
+plot(ggpredict(fin.models.all_spatial$spruce,  
+               terms = "elev_100 [all]"), 
+     show_data = TRUE)
+plot(ggpredict(fin.models.all_spatial$adapt, 
+               terms = "elev_100 [all]"), 
+     show_data = TRUE)
+
+
+
+
 
 res_plots <- purrr::imap(fin.models.all_spatial, function(m, nm) {
   wrap_elements(full = patchworkGrob(
@@ -3026,7 +3193,7 @@ get_mng_emm <- function(model, model_name, focal_term) {
     mutate(model = model_name, focal_term = focal_term)
 }
 
-# ── Run pipeline ──────────────────────────────────────────────────────────────
+# ── Run pipeline 
 emm_mng <- map_dfr(
   names(fin.models.all_spatial),
   function(nm) {
@@ -3042,7 +3209,7 @@ emm_mng <- map_dfr(
 names(emm_mng)
 emm_mng %>% count(model, focal_term)
 
-# ── Step 2: build emm_mng2 ────────────────────────────────────────────────────
+# ── Step 2: build emm_mng2 
 emm_mng2 <- emm_mng %>%
   mutate(
     intensity = case_when(
@@ -3066,10 +3233,23 @@ emm_mng2 %>%
 #  print(n = Inf)
   
 
+# does planting happens at higher elkevations?  NO
+df_share_counts %>%
+  group_by(planted = planting_intensity > 0) %>%
+  summarise(n = n(),
+            elev_offset_m = mean(elev_100) * 100,
+            raw_spruce_pct = 100 * sum(stems_spruce) / sum(total_stems))
+
+
+df_share_counts %>%
+  group_by(planted = planting_intensity > 0,
+           protected = anti_browsing_intensity > 0) %>%
+  summarise(n = n(),
+            mean_plot_spruce_pct = 100 * mean(share_spruce),
+            pooled_spruce_pct = 100 * sum(stems_spruce) / sum(total_stems),
+            .groups = "drop")
 
 # Get estimates from the teh model: compare by % change from  0 to 1---------------
-
-
 std_ci <- function(d) {
   d %>% rename_with(~ "lower", any_of(c("lower.CL", "asymp.LCL"))) %>%
     rename_with(~ "upper", any_of(c("upper.CL", "asymp.UCL")))
@@ -3138,12 +3318,18 @@ emm_table <- emm_mng2 %>%
 
 print(emm_table)
 
+emm_table_out <- emm_table %>%
+  mutate(across(c(Management, Response), ~ gsub("\n", " ", .x)),
+         across(where(is.numeric), ~ round(.x, 2)))
 
-# ── Export to Word ────────────────────────────────────────────────────────────
+names(emm_table_out) <- c("Management","Response","Intensity 0","Intensity 1",
+                          "Change (%)","95% CI","p")
+
+# ── Export to Word 
 sjPlot::tab_df(
-  emm_table,
-  title  = "Predicted marginal means at management intensity 0 vs 1",
-  footnote = "Predicted marginal means from GAMs; other predictors held at their means, cross-scale models averaged over subplot and plot level. Proportions (more drought-tolerant share, Norway spruce share) scaled to %. Percent change = (ratio of predicted means - 1) x 100, with 95% CI and p-value from the contrast of the two predictions on the log scale.",
+  emm_table_out,
+  title  = "Predicted marginal means at management intensity 0 vs 1. Predicted marginal means from GAMs; other predictors held at their means, cross-scale models averaged over subplot and plot level. Proportions (more drought-tolerant share, Norway spruce share) scaled to %. Percent change = (ratio of predicted means - 1) x 100, with 95% CI and p-value from the contrast of the two predictions on the log scale.",
+  #footnote = "",
   file   = "outTable/management_effects_emmeans.doc"
 )
 
@@ -3482,6 +3668,21 @@ joint_results <- purrr::pmap_dfr(joint_specs, function(model, p, b, level) {
 
 joint_results %>% mutate(across(where(is.numeric), ~ round(.x, 3))) %>% print(width = Inf)
 
+fmt_p <- function(p) ifelse(p < 0.001, "<0.001", formatC(p, format = "f", digits = 3))
+
+joint_results_out <- joint_results %>%
+  mutate(model = recode(model, !!!resp_lab)) %>%     # reuse your resp_lab; if names don't match, see below
+  transmute(
+    Response       = gsub("\n", " ", model),
+    `None`         = sprintf("%.2f [%.2f, %.2f]", none, none_lower, none_upper),
+    `Both`         = sprintf("%.2f [%.2f, %.2f]", both, both_lower, both_upper),
+    `Change (%)`   = sprintf("%+.1f", change_pct),
+    `95% CI (%)`   = sprintf("[%.1f, %.1f]", change_lower, change_upper),
+    p              = fmt_p(p_value)
+  )
+
+joint_results_out
+
 
 df_joint_plot <- joint_results %>%
   # proportions and CV to %
@@ -3552,7 +3753,7 @@ dd_wb <- dd %>%
 
 print(dd_wb, n = Inf)
 
-unique(both_levels_crossscale$level)            # ADDED: check how subplot rows are coded
+unique(both_levels_crossscale$level)            
 
 mix_check <- both_levels_crossscale %>%         # CHANGED: was both_levels_cz
   filter(level == "subplot") %>%                # adjust if coded differently
@@ -3587,7 +3788,7 @@ cor(df_wb$plant_within,  df_wb$brows_within,  use = "complete.obs")
 
 
 
-# does richness and effective numbers depends on plannting 
+# does richness, effective numbers and height depends on plannting? check on mixed plots 
 m_rich_wb <- update(fin.models.all_spatial$rich,
                     . ~ . - planting_pred - browsing_pred - level +
                       plant_within + plant_between + brows_within + brows_between,
@@ -3598,8 +3799,20 @@ m_eff_wb <- update(fin.models.all_spatial$eff,
                      plant_within + plant_between + brows_within + brows_between,
                    data = df_wb)
 
+m_hgt_wb <- update(fin.models.all_spatial$hgt,   # use your list element name for mean height
+                   . ~ . - planting_pred - browsing_pred - level +
+                     plant_within + plant_between + brows_within + brows_between,
+                   data = df_wb)
+
+m_cv_wb <- update(fin.models.all_spatial$cvpos,
+                  . ~ . - planting_pred - browsing_pred - level +
+                    plant_within + plant_between + brows_within + brows_between,
+                  data = df_wb)
+summary(m_cv_wb)$p.table
+
 summary(m_eff_wb)$p.table
-summary(m_eff_wb)
+summary(m_rich_wb)
+summary(m_hgt_wb)
 
 # what is teh % change? convert from log scale
 (exp(coef(m_eff_wb)[c("plant_within", "plant_between")]) - 1) * 100
@@ -3619,20 +3832,25 @@ convert_wb_table <- function(m, terms = c("plant_within",
                 p       = summary(m)$p.table[terms, 4],
                 p_label = ifelse(p < 0.001, "<0.001", formatC(p, format = "f", digits = 3)))
   # Wald test: plant_within = plant_between
-  L <- setNames(rep(0, length(coef(m))), names(coef(m)))
-  L[c("plant_within", "plant_between")] <- c(1, -1)
-  d  <- sum(L * coef(m)); sed <- sqrt(drop(t(L) %*% vcov(m) %*% L))
-  attr(tab, "p_within_eq_between") <- 2 * pnorm(-abs(d / sed))
+  wald_wb <- function(w, b) {
+    L <- setNames(rep(0, length(coef(m))), names(coef(m)))
+    L[c(w, b)] <- c(1, -1)
+    d <- sum(L * coef(m)); sed <- sqrt(drop(t(L) %*% vcov(m) %*% L))
+    2 * pnorm(-abs(d / sed))
+  }
+  attr(tab, "p_within_eq_between") <- wald_wb("plant_within", "plant_between")
+  attr(tab, "p_brows_wb")          <- wald_wb("brows_within", "brows_between")
   tab
 }
 
-wb_eff <- convert_wb_table(m_eff_wb)
-wb_rich <- convert_wb_table(m_rich_wb)
 
-wb_eff
-wb_rich 
-attr(wb_eff, "p_within_eq_between")
+wb_eff    <- convert_wb_table(m_eff_wb)
+wb_rich   <- convert_wb_table(m_rich_wb)
+wb_hgt    <- convert_wb_table(m_hgt_wb)
+wb_cv <- convert_wb_table(m_cv_wb)
 
+wb_spruce   <- convert_wb_table(m_spruce_sub)
+wb_tolerant <- convert_wb_table(m_tolerant_sub)
 
 
 # SAR plot illustration ----------------------------------------
@@ -3666,8 +3884,8 @@ curve_df <- data.frame(area = seq(4, 20, by = 0.1)) %>%
 # Your observed values
 observed_df <- data.frame(
   area  = c(4, 20),
-  value = c(gv("rich","subplot"), gv("rich","plot")),
-  eff   = c(gv("eff","subplot"),  gv("eff","plot"))
+  value = c(gv_sar("rich","subplot"), gv_sar("rich","plot")),
+  eff   = c(gv_sar("eff","subplot"),  gv_sar("eff","plot"))
 )
 
 # Key reference points
@@ -3689,20 +3907,8 @@ p_area_relationship <- ggplot() +
   geom_point(data = ci_df, aes(x = x, y = val, shape = label, colour = label), size = 3) +
   scale_colour_manual(name = "Observed",
                       values = c("Species richness" = "#4393c3", "Effective species" = "#d73027")) +
-  # # Predicted reference points
-  # geom_point(data = refs,
-  #            aes(x = area, y = predicted),
-  #            shape = 1, size = 2, color = "grey40") +
-  # Observed richness
-  # geom_point(data = observed_df %>% filter(!is.na(value)),
-  #            aes(x = area, y = value, shape = "Species richness"),
-  #            size = 3, color = "#4393c3") +
-  # # Observed effective species
-  # geom_point(data = observed_df %>% filter(!is.na(eff)),
-  #            aes(x = area, y = eff, shape = "Effective species"),
-  #            size = 3, color = "#d73027") +
-  # Reference lines
-  geom_vline(xintercept = c(4, 20, 1600),
+   # Reference lines
+  geom_vline(xintercept = c(4, 20, 400),
              linetype = "dotted", color = "grey70", linewidth = 0.4) +
   # Annotations
   annotate("text", x = 4.5,    y = 5, label = "Subplot\n(4 m²)",
@@ -3873,39 +4079,100 @@ extract_gam_summary <- function(model, model_name) {
   list(pvalues = all_terms, metrics = model_metrics)
 }
 
-results <- map2(fin.models.all_spatial, 
-                names(fin.models.all_spatial), extract_gam_summary)
+s3_results <- map2(fin.models.all_spatial,
+                   names(fin.models.all_spatial), extract_gam_summary)
 
-# pvals_fmt <- map_dfr(results, "pvalues") %>%
-#   select(model, term_clean, pval_fmt) %>%
-#   pivot_wider(names_from = term_clean, values_from = pval_fmt, names_prefix = "p_")
-
-pvals_fmt <- map_dfr(results, "pvalues") %>%
+s3_pvals <- map_dfr(s3_results, "pvalues") %>%
   mutate(term_clean = recode(term_clean,
                              "planting_intensity"          = "planting",
                              "planting_pred"               = "planting",
                              "anti_browsing_intensity"     = "browsing_protection",
                              "browsing_pred"               = "browsing_protection",
-                             "s_time_snc_full_disturbance" = "time_since_disturbance",   # <- no trailing _
+                             "s_time_snc_full_disturbance" = "time_since_disturbance",
                              "time_snc_full_disturbance"   = "time_since_disturbance",
                              "s_plot_id"                   = "plot_random_effect",
                              "s_x_y"                       = "spatial_smooth",
                              "year_f2025"                  = "year_2025",
-                             "levelplot"                   = "scale_plot"
-  )) %>%
+                             "elev_100"                    = "elevation",
+                             "levelplot"                   = "scale_plot")) %>%
   select(model, term_clean, pval_fmt) %>%
   pivot_wider(names_from = term_clean, values_from = pval_fmt, names_prefix = "p_")
 
-metrics_df    <- bind_rows(map(results, "metrics"))
-final_results <- left_join(metrics_df, pvals_fmt, by = "model")
+s3_metrics    <- bind_rows(map(s3_results, "metrics"))
+final_results <- left_join(s3_metrics, s3_pvals, by = "model")
 
+names(final_results)     # check: p_elevation must be present for all 7 models
 
+s3_out <- final_results %>%
+  mutate(across(c(r_squared, deviance_explained), ~ round(.x, 2)))
+
+s3_out
+
+# change teh naming
+s3_lab_term <- c(planting_intensity = "Planting", 
+                 planting_pred = "Planting",
+                 anti_browsing_intensity = "Browsing protection", 
+                 browsing_pred = "Browsing protection",
+                 elev_100 = "Elevation (per 100 m)", 
+                 year_f2025 = "Year 2025",
+                 levelplot = "Scale: plot vs subplot", 
+                 n_subplots_nonempty = "Non-empty subplots (n)",
+                 `s(time_snc_full_disturbance)` = "Time since disturbance (smooth)",
+                 `s(plot_id)` = "Plot (random effect)", 
+                 `s(x,y)` = "Spatial smooth (x, y)")
+
+s3_lab_model <- c(hgt = "Mean height", cvpos = "CV of height", eff = "Effective species",
+                  rich = "Species richness", beta_bray = "Bray-Curtis dissimilarity",
+                  adapt = "More drought-tolerant share", spruce = "Norway spruce share")
+
+s3_long_one <- function(model, model_name) {
+  s    <- summary(model)
+  par  <- as.data.frame(s$p.table) %>% rownames_to_column("term")
+  pcol <- grep("^Pr", names(par), value = TRUE)
+  par_out <- par %>%
+    filter(term != "(Intercept)") %>%
+    transmute(Model = model_name, term,
+              Estimate = Estimate, SE = `Std. Error`,
+              Ratio = exp(Estimate),
+              Ratio_lo = exp(Estimate - 1.96 * `Std. Error`),
+              Ratio_hi = exp(Estimate + 1.96 * `Std. Error`),
+              EDF = NA_real_, p = .data[[pcol]])
+  sm_out <- as.data.frame(s$s.table) %>%
+    rownames_to_column("term") %>%
+    transmute(Model = model_name, term,
+              Estimate = NA_real_, SE = NA_real_, Ratio = NA_real_,
+              Ratio_lo = NA_real_, Ratio_hi = NA_real_,
+              EDF = edf, p = `p-value`)
+  bind_rows(par_out, sm_out)
+}
+
+s3_long <- map2_dfr(fin.models.all_spatial, names(fin.models.all_spatial), s3_long_one)
+
+s3_out_long <- s3_long %>%
+  mutate(Model = recode(Model, !!!s3_lab_model),
+         Term  = recode(term,  !!!s3_lab_term)) %>%
+  transmute(Model, Term,
+            `Estimate (SE)`   = ifelse(is.na(Estimate), "", sprintf("%.3f (%.3f)", Estimate, SE)),
+            `Ratio [95% CI]`  = ifelse(is.na(Ratio), "", sprintf("%.2f [%.2f, %.2f]", Ratio, Ratio_lo, Ratio_hi)),
+            EDF               = ifelse(is.na(EDF), "", sprintf("%.1f", EDF)),
+            p                 = ifelse(p < 0.001, "<0.001", formatC(p, format = "f", digits = 3)))
+
+print(as_tibble(s3_out_long), n = Inf)
 
 # export final models tables ---------------------------------------
 
-tab_df(final_results,
-       title = "Model Summary Table",
-       file  = "outTable/models_summary_final_results.doc")
+sjPlot::tab_df(s3_out_long,
+               title = "Table S3. Final GAMMs: parametric coefficients on the link scale (estimate, SE), exp(estimate) with 95% CI (rate ratio for log-link models, odds ratio for logit-link models), effective degrees of freedom (EDF) of smooth terms, and p-values. Elevation was included as a linear term (per 100 m, centred) in all models. p-values of smooth terms refer to the overall smooth.",
+               footnote = NULL, file = "outTable/models_summary_final_results.doc")
+
+
+sjPlot::tab_df(
+  joint_results_out,
+  title = "Table S2. Predicted values with no management (no planting, no browsing protection) vs both applied, at the mean elevation, other predictors at their means. Cross-scale models averaged over subplot and plot level; Bray-Curtis dissimilarity and the shares are plot-level models. Values are predicted means [95% CI]; shares in %. Percent change = (ratio of predicted means - 1) x 100, with 95% CI and p-value from the contrast of the two predictions.",
+  col.header = names(joint_results_out),
+  footnote = NULL,
+  file = "outTable/joint_management_contrast.doc")
+
 
 
 tab_df(aic_structure_supp ,   # the supplement table built from aic_specs_final (rename to your object)
@@ -4050,61 +4317,153 @@ ggsave("outFigsCZ/p_spruce_dominance.png", p_dom,
        width = 5, height = 3, dpi = 300, bg = "white")
 
 
+# Subplot-level share models: spruce and more drought-tolerant stems --------------
+# stem counts per subplot x year, same class definitions as df_share_counts
+sub_counts <- dat_regen_func %>%
+  mutate(plot = as.character(plot)) %>%
+  group_by(plot, subplot, year) %>%
+  summarise(
+    total_stems         = sum(n, na.rm = TRUE),
+    stems_spruce        = sum(n[func_group_drought == "Norway_spruce"], na.rm = TRUE),
+    stems_more_tolerant = sum(n[func_group_drought %in% c("more_drought_tolerant", "intermediate")],
+                              na.rm = TRUE),
+    .groups = "drop")
+
+# dom_sub already has subplot management (0/1), time since disturbance, plot_id, year_f
+# (26_134 dropped there). dom_sub has no x/y, so add_xy() adds the plot centre coordinates.
+df_sub_share <- dom_sub %>%
+  select(plot, subplot, year, plot_id, year_f,
+         planting_bin, anti_browsing_bin, time_snc_full_disturbance) %>%
+  left_join(sub_counts, by = c("plot", "subplot", "year")) %>%
+  filter(total_stems > 0) %>%                       # share undefined in empty subplots
+  add_xy() %>% add_elev() %>%
+  group_by(plot_id, year_f) %>%
+  mutate(plant_between = mean(planting_bin),
+         plant_within  = planting_bin - plant_between,
+         brows_between = mean(anti_browsing_bin),
+         brows_within  = anti_browsing_bin - brows_between) %>%
+  ungroup()
+
+nrow(df_sub_share)                                  # subplots with >= 1 stem
+sum(is.na(df_sub_share$elev_100)); sum(is.na(df_sub_share$x))   # both must be 0
+
+fit_sub_share <- function(stems_col) {
+  f <- as.formula(paste0("cbind(", stems_col, ", total_stems - ", stems_col, ") ~ ",
+                         "plant_within + plant_between + brows_within + brows_between + elev_100 + ",
+                         "year_f + s(time_snc_full_disturbance, k = 4) + s(plot_id, bs = 're') + ",
+                         "s(x, y, bs = 'tp', k = 20)"))
+  do.call(mgcv::gam, list(formula = f, data = df_sub_share,
+                          family = quasibinomial(), method = "REML"))
+}
+
+m_spruce_sub   <- fit_sub_share("stems_spruce")
+m_tolerant_sub <- fit_sub_share("stems_more_tolerant")
+
+summary(m_spruce_sub)
+appraise(m_spruce_sub)
+summary(m_tolerant_sub)
+appraise(m_tolerant_sub)
+
+# Get within between ------------------------------
+
+wb_eff    <- convert_wb_table(m_eff_wb)
+wb_rich   <- convert_wb_table(m_rich_wb)
+wb_hgt    <- convert_wb_table(m_hgt_wb)
+wb_spruce   <- convert_wb_table(m_spruce_sub)
+wb_tolerant <- convert_wb_table(m_tolerant_sub)
 
 
-# get elevation and rerun models ---------------------------------------------------------
+# 1) combine the tables (pct, pct_lo, pct_hi are already in % change) ---------------
+wb_list <- list(
+  "Mean height"                 = wb_hgt,
+  "CV of height"                = wb_cv,
+  "Effective species"           = wb_eff,
+  "Species richness"            = wb_rich,
+  "More drought-tolerant share" = wb_tolerant,
+  "Norway spruce share"         = wb_spruce)
 
-# is elevation related to management? (plot-survey level)
-chk <- both_levels_crossscale %>%
-  filter(level == "plot") %>%
-  mutate(plot_chr = as.character(plot_id)) %>%
-  left_join(plot_coords %>% transmute(plot_chr = as.character(plot_id), elev, elev_100), by = "plot_chr")
+# same colours as Fig. 4
+wb_cols <- c("Mean height"                 = "#4393c3",
+             "CV of height"                = "#92c5de",
+             "Effective species"           = "#b2abd2",
+             "Species richness"            = "#8073ac",
+             "More drought-tolerant share" = "#d73027",
+             "Norway spruce share"         = "#1a5c1a")
 
-cor.test(~ planting_intensity + elev,         data = chk, method = "spearman")
-cor.test(~ anti_browsing_intensity + elev,    data = chk, method = "spearman")
-cor.test(~ spruce_share + elev,               data = chk, method = "spearman")
+wb_fig_df <- purrr::imap_dfr(wb_list, function(tb, nm) {
+  tb %>% mutate(response = nm,
+                p_plant  = attr(tb, "p_within_eq_between"),
+                p_brows  = attr(tb, "p_brows_wb"))
+}) %>%
+  mutate(
+    measure  = if_else(grepl("^plant", term), "Planting", "Browsing protection"),
+    scope    = if_else(grepl("within", term), "Within plot", "Between plots"),
+    response = factor(response, levels = rev(names(wb_list))),
+    r = 1 + pct / 100, r_lo = 1 + pct_lo / 100, r_hi = 1 + pct_hi / 100
+  )
+
+fmt_p <- function(p) ifelse(p < 0.001, "< 0.001", formatC(p, format = "f", digits = 2))
+
+wb_p_lab <- wb_fig_df %>%
+  distinct(response, measure, p_plant, p_brows) %>%
+  mutate(p_val = if_else(measure == "Planting", p_plant, p_brows),
+         lab   = paste0("p = ", fmt_p(p_val)))
+
+p_within_between <- ggplot(wb_fig_df, aes(r, response, colour = response,
+                                          shape = scope, alpha = scope)) +
+  geom_vline(xintercept = 1, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
+  geom_pointrange(aes(xmin = r_lo, xmax = r_hi),
+                  position = position_dodge(width = 0.55), size = 0.4, linewidth = 0.5) +
+  geom_text(data = wb_p_lab, aes(x = 5, y = response, label = lab),
+            inherit.aes = FALSE, hjust = 1.05, vjust = -1.6, size = 2.4, colour = "grey30") +
+  facet_wrap(~ measure, nrow = 1) +
+  scale_x_log10(breaks = c(0.25, 0.5, 1, 2, 4),
+                labels = function(x) round((x - 1) * 100),
+                expand = expansion(mult = c(0.05, 0.10))) + 
+  scale_colour_manual(values = wb_cols, guide = "none") +
+  scale_shape_manual(values = c("Within plot" = 16, "Between plots" = 17), name = NULL) +
+  scale_alpha_manual(values = c("Within plot" = 1, "Between plots" = 0.45), name = NULL) +
+  labs(x = "Change relative to no planting / no protection [%]\n(odds for shares, rate for counts and height; 95% CI)",
+       y = NULL) +
+  theme_paper() +
+  theme(legend.position = "bottom", strip.background = element_blank())
+
+p_within_between
+ggsave("outFigsCZ/p_within_between.png", p_within_between,
+       width = 6, height = 3, dpi = 300, bg = "white")
 
 
 
-# four variants per response: base (no spatial), + elevation, + s(x,y), + both ----------
-dat_list <- list(hgt = d_hgt, cvpos = d_cross, eff = d_cross, rich = d_cross,
-                 beta_bray = d_bray, adapt = d_share, spruce = d_share)
+# --------------------------------------------------------------------------
 
-variants <- purrr::imap(dat_list, function(d, nm) {
-  m_base <- fin.models.all[[nm]]                       # no s(x,y)
-  list(base      = m_base,
-       elev      = update(m_base, . ~ . + elev_s, data = d),
-       spatial   = fin.models.all_spatial[[nm]],      # s(x,y), no elevation
-       spat_elev = models_elev[[nm]])                 # both
+wb_tab_long <- purrr::imap_dfr(wb_list, function(t, nm) {
+  t %>% mutate(
+    response = nm,
+    measure  = ifelse(grepl("^plant", term), "Planting", "Browsing protection"),
+    scope    = ifelse(grepl("within", term), "Within", "Between"),
+    p_wb     = ifelse(grepl("^plant", term),
+                      attr(t, "p_within_eq_between"),
+                      attr(t, "p_brows_wb")),
+    est_txt  = sprintf("%+.1f [%+.1f, %+.1f]", pct, pct_lo, pct_hi),
+    p_txt    = ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+  )
 })
 
-# 1) management contrasts under each variant
-ratio_var <- purrr::imap_dfr(variants, function(vv, nm)
-  purrr::imap_dfr(vv, function(m, vn)
-    bind_rows(get_mng_ratio(m, nm, "planting_intensity"),
-              get_mng_ratio(m, nm, "anti_browsing_intensity")) %>% mutate(variant = vn)))
+wb_tab_wide <- wb_tab_long %>%
+  mutate(cell = paste0(est_txt, ", p = ", p_txt)) %>%
+  select(response, measure, scope, cell, p_wb) %>%
+  tidyr::pivot_wider(names_from = scope, values_from = cell) %>%
+  mutate(`p (within = between)` = ifelse(p_wb < 0.001, "<0.001", sprintf("%.3f", p_wb)),
+         response = factor(response, levels = names(wb_list))) %>%
+  arrange(measure, response) %>%
+  select(Response = response, Measure = measure, Within, Between, `p (within = between)`)
 
-ratio_var %>%
-  select(model, focal_term, variant, estimate_pct, p_contrast) %>%
-  mutate(txt = sprintf("%+.0f%% (p=%.3f)", estimate_pct, p_contrast)) %>%
-  select(-estimate_pct, -p_contrast) %>%
-  pivot_wider(names_from = variant, values_from = txt) %>%
-  arrange(focal_term, model) %>% print(n = Inf, width = Inf)
+print(wb_tab_wide, n = Inf, width = Inf)
 
-# 2) is elevation itself related to the responses (without vs with s(x,y))?
-purrr::imap_dfr(variants, function(vv, nm)
-  purrr::imap_dfr(vv[c("elev", "spat_elev")], function(m, vn)
-    broom::tidy(m, parametric = TRUE) %>% filter(term == "elev_s") %>% mutate(variant = vn))
-  , .id = "model") %>%
-  mutate(across(where(is.numeric), ~ round(.x, 3)))
-
-# 3) how much do elevation and s(x,y) overlap? (values near 1 = they carry the same information)
-purrr::imap(variants, ~ round(mgcv::concurvity(.x$spat_elev, full = FALSE)$worst["para", ], 2))
-# (read the row "elev_s" or look at the s(x,y) column of the full matrix)
-
-# 4) AIC (ML) for the non-quasi models; the two share models use quasi-binomial -> AIC is NA
-aic_var <- purrr::imap_dfr(variants[c("hgt", "cvpos", "eff", "rich", "beta_bray")], function(vv, nm)
-  tibble(model = nm, variant = names(vv),
-         AIC = purrr::map_dbl(vv, ~ AIC(update(.x, method = "ML")))) %>%
-    mutate(dAIC = AIC - min(AIC)))
-aic_var %>% mutate(across(where(is.numeric), ~ round(.x, 1)))
+ft_wb_all <- flextable(wb_tab_wide) %>%
+  merge_v(j = "Measure") %>%
+  set_caption("Table S6. Within- and between-plot associations of planting and browsing protection with regeneration responses. Values are % change [95% CI]; within = deviation of a subplot from its plot mean, between = plot mean. Height, CV, effective species and richness: rate ratios (log link); shares: change in odds (logit link). The last column is the p-value of the test within = between.") %>%
+  autofit() %>% theme_booktabs() %>%
+  fontsize(size = 9, part = "all")
+  
+save_as_docx(ft_wb_all, path = "outTable/within_between_all_responses.docx")
