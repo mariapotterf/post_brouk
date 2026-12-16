@@ -3879,9 +3879,9 @@ ci_df <- sc_sar %>%
 c_val <- gv_sar("rich", "subplot") / 4^0.25
 
 # Predicted curve
-curve_df <- data.frame(area = seq(4, 20, by = 0.1)) %>%
-  mutate(predicted_richness = c_val * area^0.25)
-# Your observed values
+curve_df <- data.frame(area = 10^seq(log10(4), log10(400), length.out = 200)) %>%
+  mutate(predicted_richness = c_val * area^0.25)# Your observed values
+
 observed_df <- data.frame(
   area  = c(4, 20),
   value = c(gv_sar("rich","subplot"), gv_sar("rich","plot")),
@@ -3921,6 +3921,8 @@ p_area_relationship <- ggplot() +
     breaks = c(4, 20, 100, 400),
     labels = c("4", "20", "100", "400")
   ) +
+  scale_y_continuous(breaks = 1:6) +
+  coord_cartesian(ylim = c(1, 6)) +
   scale_shape_manual(
     name   = "Observed",
     values = c("Species richness" = 16, "Effective species" = 17)
@@ -4374,21 +4376,17 @@ wb_tolerant <- convert_wb_table(m_tolerant_sub)
 
 
 # 1) combine the tables (pct, pct_lo, pct_hi are already in % change) ---------------
-wb_list <- list(
-  "Mean height"                 = wb_hgt,
-  "CV of height"                = wb_cv,
-  "Effective species"           = wb_eff,
-  "Species richness"            = wb_rich,
-  "More drought-tolerant share" = wb_tolerant,
-  "Norway spruce share"         = wb_spruce)
+# same labels as the joint figure (Bray-Curtis is not part of this plot)
+wb_resp_lab <- response_labels[c("hgt", "cvpos", "eff", "rich", "adapt", "spruce")]
+
+wb_list <- setNames(
+  list(wb_hgt, wb_cv, wb_eff, wb_rich, wb_tolerant, wb_spruce),
+  unname(wb_resp_lab))
 
 # same colours as Fig. 4
-wb_cols <- c("Mean height"                 = "#4393c3",
-             "CV of height"                = "#92c5de",
-             "Effective species"           = "#b2abd2",
-             "Species richness"            = "#8073ac",
-             "More drought-tolerant share" = "#d73027",
-             "Norway spruce share"         = "#1a5c1a")
+wb_cols <- setNames(
+  c("#4393c3", "#92c5de", "#b2abd2", "#8073ac", "#d73027", "#1a5c1a"),
+  unname(wb_resp_lab))
 
 wb_fig_df <- purrr::imap_dfr(wb_list, function(tb, nm) {
   tb %>% mutate(response = nm,
@@ -4398,40 +4396,87 @@ wb_fig_df <- purrr::imap_dfr(wb_list, function(tb, nm) {
   mutate(
     measure  = if_else(grepl("^plant", term), "Planting", "Browsing protection"),
     scope    = if_else(grepl("within", term), "Within plot", "Between plots"),
-    response = factor(response, levels = rev(names(wb_list))),
+    response = factor(response, levels = rev(unname(wb_resp_lab))),
     r = 1 + pct / 100, r_lo = 1 + pct_lo / 100, r_hi = 1 + pct_hi / 100
   )
 
-fmt_p <- function(p) ifelse(p < 0.001, "< 0.001", formatC(p, format = "f", digits = 2))
+fmt_p <- function(p) ifelse(p < 0.001, "p < 0.001", paste0("p = ", formatC(p, format = "f", digits = 3)))
 
-wb_p_lab <- wb_fig_df %>%
+
+wb_p_pt <- wb_fig_df %>%
+  mutate(lab  = ifelse(p < 0.001, "<0.001", formatC(p, format = "f", digits = 3)),
+         face = if_else(p < 0.05, "bold", "plain"))
+
+p_x_brows    <- 3      # p-value column in the browsing panel (300 %)
+p_x_wb_brows <- 5.4    # p (W = B) column in the browsing panel, right after it
+
+hdr_b <- data.frame(measure = "Browsing protection")
+hdr_p <- data.frame(measure = "Planting")
+
+wb_stars <- wb_fig_df %>%
   distinct(response, measure, p_plant, p_brows) %>%
-  mutate(p_val = if_else(measure == "Planting", p_plant, p_brows),
-         lab   = paste0("p = ", fmt_p(p_val)))
+  mutate(p_wb = if_else(measure == "Planting", p_plant, p_brows),
+         lab  = ifelse(p_wb < 0.001, "<0.001", formatC(p_wb, format = "f", digits = 3)),
+         face = if_else(p_wb < 0.05, "bold", "plain"))
 
+# explicit x range per panel (ratio scale)
+wb_blank <- data.frame(measure = c("Browsing protection", "Browsing protection",
+                                   "Planting", "Planting"),
+                       r       = c(0.17, 6.8, 0.35, 14))
+
+# ---- plot ----
 p_within_between <- ggplot(wb_fig_df, aes(r, response, colour = response,
                                           shape = scope, alpha = scope)) +
+  geom_blank(data = wb_blank, aes(x = r), inherit.aes = FALSE) +
   geom_vline(xintercept = 1, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
   geom_pointrange(aes(xmin = r_lo, xmax = r_hi),
                   position = position_dodge(width = 0.55), size = 0.4, linewidth = 0.5) +
-  geom_text(data = wb_p_lab, aes(x = 5, y = response, label = lab),
-            inherit.aes = FALSE, hjust = 1.05, vjust = -1.6, size = 2.4, colour = "grey30") +
-  facet_wrap(~ measure, nrow = 1) +
+  # p-values of each estimate: browsing panel at 300, planting panel at the right edge
+  geom_text(data = subset(wb_p_pt, measure == "Browsing protection"),
+            aes(x = p_x_brows, y = response, label = lab, group = scope, fontface = face),
+            inherit.aes = FALSE, position = position_dodge(width = 0.55),
+            hjust = 0, size = 2.2, colour = "grey30") +
+  geom_text(data = subset(wb_p_pt, measure == "Planting"),
+            aes(x = Inf, y = response, label = lab, group = scope, fontface = face),
+            inherit.aes = FALSE, position = position_dodge(width = 0.55),
+            hjust = 1.05, size = 2.2, colour = "grey30") +
+  geom_text(data = hdr_b, aes(x = p_x_brows, y = Inf, label = "p-value"),
+            inherit.aes = FALSE, hjust = 0, vjust = 1.2, size = 2.4,
+            fontface = "italic", colour = "grey30") +
+  geom_text(data = hdr_p, aes(x = Inf, y = Inf, label = "p-value"),
+            inherit.aes = FALSE, hjust = 1.05, vjust = 1.2, size = 2.4,
+            fontface = "italic", colour = "grey30") +
+  # p (W = B): test of within = between, one value per row
+  geom_text(data = subset(wb_stars, measure == "Browsing protection"),
+            aes(x = p_x_wb_brows, y = response, label = lab, fontface = face),
+            inherit.aes = FALSE, hjust = 0, size = 2.2, colour = "grey40") +
+  geom_text(data = subset(wb_stars, measure == "Planting"),
+            aes(x = Inf, y = response, label = lab, fontface = face),
+            inherit.aes = FALSE, hjust = -0.3, size = 2.2, colour = "grey40") +
+  geom_text(data = hdr_b, aes(x = p_x_wb_brows, y = Inf, label = "p (W = B)"),
+            inherit.aes = FALSE, hjust = 0, vjust = 1.2, size = 2.4,
+            fontface = "italic", colour = "grey40") +
+  geom_text(data = hdr_p, aes(x = Inf, y = Inf, label = "p (W = B)"),
+            inherit.aes = FALSE, hjust = -0.3, vjust = 1.2, size = 2.4,
+            fontface = "italic", colour = "grey40") +
+  facet_wrap(~ measure, nrow = 1, scales = "free_x") +
   scale_x_log10(breaks = c(0.25, 0.5, 1, 2, 4),
                 labels = function(x) round((x - 1) * 100),
-                expand = expansion(mult = c(0.05, 0.10))) + 
+                expand = expansion(mult = c(0.03, 0.03))) +
   scale_colour_manual(values = wb_cols, guide = "none") +
   scale_shape_manual(values = c("Within plot" = 16, "Between plots" = 17), name = NULL) +
   scale_alpha_manual(values = c("Within plot" = 1, "Between plots" = 0.45), name = NULL) +
   labs(x = "Change relative to no planting / no protection [%]\n(odds for shares, rate for counts and height; 95% CI)",
        y = NULL) +
+  coord_cartesian(clip = "off") +
   theme_paper() +
-  theme(legend.position = "bottom", strip.background = element_blank())
-
+  theme(legend.position = "bottom", strip.background = element_blank(),
+        panel.spacing.x = unit(1.2, "lines"),
+        plot.margin = margin(5, 55, 5, 5))
 p_within_between
-ggsave("outFigsCZ/p_within_between.png", p_within_between,
-       width = 6, height = 3, dpi = 300, bg = "white")
 
+ggsave("outFigsCZ/p_within_between.png", p_within_between,
+       width = 7, height = 3.7, dpi = 300, bg = "white")
 
 
 # --------------------------------------------------------------------------
@@ -4467,3 +4512,111 @@ ft_wb_all <- flextable(wb_tab_wide) %>%
   fontsize(size = 9, part = "all")
   
 save_as_docx(ft_wb_all, path = "outTable/within_between_all_responses.docx")
+
+
+
+# plot alternative instead of ODDS
+# ---- 1. absolute change from one coefficient (0 -> 1), other terms at their means
+typical_row <- function(d, vars) {
+  out <- d[1, vars, drop = FALSE]
+  for (v in vars) {
+    if (is.numeric(d[[v]])) out[[v]] <- mean(d[[v]], na.rm = TRUE)
+    else {
+      tb <- sort(table(d[[v]]), decreasing = TRUE)
+      out[[v]] <- if (is.factor(d[[v]])) factor(names(tb)[1], levels = levels(d[[v]])) else names(tb)[1]
+    }
+  }
+  out
+}
+
+abs_change <- function(m, d, term) {
+  vars <- all.vars(delete.response(terms(formula(m))))
+  nd0  <- typical_row(d, vars)
+  nd0[c("plant_within", "plant_between", "brows_within", "brows_between")] <- 0
+  nd1  <- nd0
+  nd1[[term]] <- 1
+  inv  <- family(m)$linkinv
+  eta0 <- unname(predict(m, nd0, type = "link", exclude = "s(plot_id)", newdata.guaranteed = TRUE))
+  b    <- unname(coef(m)[term]); se <- sqrt(vcov(m)[term, term]); z <- qnorm(0.975)
+  tibble(est = inv(eta0 + b)     - inv(eta0),
+         lo  = inv(eta0 + b - z*se) - inv(eta0),
+         hi  = inv(eta0 + b + z*se) - inv(eta0))
+}
+
+# ---- 2. all six models x four terms
+wb_mods <- list(
+  hgt    = list(m_hgt_wb,       df_wb),
+  cvpos  = list(m_cv_wb,        df_wb),
+  eff    = list(m_eff_wb,       df_wb),
+  rich   = list(m_rich_wb,      df_wb),
+  adapt  = list(m_tolerant_sub, df_sub_share),
+  spruce = list(m_spruce_sub,   df_sub_share))
+
+wb_terms_tbl <- tibble(
+  term    = c("plant_within", "plant_between", "brows_within", "brows_between"),
+  measure = c("Planting", "Planting", "Browsing protection", "Browsing protection"),
+  scope   = c("Within plot", "Between plots", "Within plot", "Between plots"))
+
+wb_abs_df <- imap_dfr(wb_mods, function(x, key) {
+  pmap_dfr(wb_terms_tbl, function(term, measure, scope)
+    abs_change(x[[1]], x[[2]], term) %>% mutate(key = key, measure = measure, scope = scope))
+}) %>%
+  mutate(across(c(est, lo, hi), ~ if_else(key %in% c("adapt", "spruce"), .x * 100, .x)),
+         response = factor(key, levels = names(response_labels), labels = response_labels))
+
+# ---- 3. p (within = between) labels, same as before
+wb_p_lab_abs <- wb_p_lab %>%
+  mutate(key = names(wb_resp_lab)[match(as.character(response), wb_resp_lab)],
+         response = factor(key, levels = names(response_labels), 
+                           labels = response_labels)) %>%
+  select(key, measure, lab, response)
+
+# colours: already keyed by the new labels
+wb_cols_abs <- wb_cols
+
+# ---- 4. plot
+# ---- 4. plot: one panel per response (own x scale), planting and browsing as rows inside
+wb_abs_df  <- wb_abs_df  %>% mutate(measure = factor(measure, levels = c("Browsing protection", "Planting")))
+wb_p_lab_abs <- wb_p_lab_abs %>% mutate(measure = factor(measure, levels = c("Browsing protection", "Planting")))
+
+wb_sym <- wb_abs_df %>%
+  group_by(response) %>%
+  summarise(m = 1.1 * max(abs(c(lo, hi))), .groups = "drop")
+
+
+
+wb_p_lab_abs <- wb_p_lab %>%
+  mutate(key = names(wb_resp_lab)[match(as.character(response), 
+                                        wb_resp_lab)],
+         response = factor(key, levels = names(response_labels), 
+                           labels = response_labels),
+         face = if_else(p_val < 0.05, "bold", "plain")) %>%
+  select(key, measure, lab, response, face) %>%
+  mutate(measure = factor(measure, levels = c("Browsing protection", "Planting")))
+
+p_within_between_abs <- ggplot(wb_abs_df, aes(est, measure, colour = response,
+                                              shape = scope, alpha = scope)) +
+  geom_blank(data = wb_sym, aes(x = -m, y = 1), inherit.aes = FALSE) +
+  geom_blank(data = wb_sym, aes(x =  m, y = 1), inherit.aes = FALSE) +
+  geom_vline(xintercept = 0, colour = "grey50", linetype = "dashed", linewidth = 0.4) +
+  geom_pointrange(aes(xmin = lo, xmax = hi),
+                  position = position_dodge(width = 0.6), size = 0.4, linewidth = 0.5) +
+  geom_text(data = wb_p_lab_abs,
+            aes(x = Inf, y = measure, label = lab, fontface = face),
+            inherit.aes = FALSE, hjust = 1.05, vjust = -1.3, size = 2.4, colour = "grey30") + 
+  facet_wrap(~ response, nrow = 3, ncol = 2, scales = "free_x") +
+  scale_y_discrete(expand = expansion(add = c(0.6, 0.9))) +
+  scale_x_continuous(expand = expansion(mult = c(0.02, 0.02))) +
+  scale_colour_manual(values = wb_cols_abs, guide = "none") +
+  scale_shape_manual(values = c("Within plot" = 16, "Between plots" = 17), name = NULL) +
+  scale_alpha_manual(values = c("Within plot" = 1, "Between plots" = 0.45), name = NULL) +
+  labs(x = "Absolute change from no planting / no protection to planting / protection\n(units as in panel titles; percentage points for shares; 95% CI)",
+       y = NULL) +
+  theme_paper() +
+  theme(legend.position = "bottom", strip.background = element_blank(),
+        panel.spacing.x = unit(1, "lines"), panel.spacing.y = unit(0.8, "lines"))
+
+p_within_between_abs
+
+ggsave("outFigsCZ/p_within_between_abs.png", p_within_between_abs,
+       width = 5, height = 6, dpi = 300, bg = "white")
