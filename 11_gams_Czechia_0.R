@@ -2888,6 +2888,39 @@ m_bray_ord <- glmmTMB(beta_bray_mean ~ time_snc_full_disturbance + planting_inte
 summary(m_bray_ord)
 # the results support the previous effect, hence, keep the smooth
 
+
+
+# test drough t as continous variables
+d_cwm <- both_levels_crossscale %>%
+  filter(level == "plot", !is.na(CWM_drought)) %>%          # 328 plot surveys, same n as the share model
+  mutate(plot_id = factor(plot_id))
+
+m_cwm <- update(fin.models.all_spatial$adapt, CWM_drought ~ ., data = d_cwm, family = Gamma(link = "log"))
+appraise(m_cwm); summary(m_cwm)
+emmeans(m_cwm, pairwise ~ planting_intensity, at = list(planting_intensity = c(0, 1)))$contrasts
+emmeans(m_cwm, pairwise ~ anti_browsing_intensity, at = list(anti_browsing_intensity = c(0, 1)))$contrasts
+
+# variant without spruce (non-spruce stems only)
+# 2) variant without spruce, with your naming (dat_regen)
+cwm_nosp <- dat_regen %>%
+  filter(!is.na(n), species != "piab", !is.na(Drought_tolerance)) %>%
+  group_by(plot_id = as.character(plot), year) %>%
+  summarise(CWM_nosp = weighted.mean(Drought_tolerance, n), .groups = "drop")
+
+d_cwm_nosp <- d_cwm %>%
+  mutate(plot_id = as.character(plot_id)) %>%
+  inner_join(cwm_nosp, by = c("plot_id", "year")) %>%
+  mutate(plot_id = factor(plot_id))
+
+m_cwm_g <- update(m_cwm, family = Gamma(link = "log"))
+appraise(m_cwm_g)
+summary(m_cwm_g)
+
+m_cwm_nosp <- update(m_cwm_g, CWM_nosp ~ ., data = d_cwm_nosp)
+appraise(m_cwm_nosp)
+summary(m_cwm_nosp)
+
+
 # ## Final model list
 fin.models.all <- list(
   hgt   = gam_mean_hgt_cross,
