@@ -21,5 +21,6 @@
 /reports/
 /outModel/
 /outSPEIRoman/
+/review_export/
 *.html
 combined_gam_plots.png
