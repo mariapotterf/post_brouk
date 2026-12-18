@@ -3046,6 +3046,87 @@ fin.models.all_spatial <- models_with_spatial
 
 lapply(fin.models.all_spatial, summary)
 
+# check interaction ebtween richness and level: inetraction allows different slope per variable
+# Does the management effect differ between subplot and plot? ----------------
+cross_int <- purrr::map(fin.models.all_spatial[c("hgt", "cvpos", "eff", "rich")],
+                        ~ update(.x, . ~ . + planting_pred:level + browsing_pred:level))
+
+lapply(cross_int, summary)
+
+# p-values of the interaction terms (small p = effect differs between scales)
+int_p <- purrr::imap_dfr(cross_int, function(m, nm) {
+  pt <- summary(m)$p.table
+  tibble(model = nm,
+         term  = grep(":level", rownames(pt), value = TRUE),
+         est   = pt[term, 1],
+         p     = pt[term, 4])
+})
+int_p %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+# scale-specific effect (% change 0 -> 1), same emmeans logic as get_mng_ratio()
+get_scale_ratio <- function(model, model_name, term) {
+  at <- setNames(list(c(0, 1)), term)
+  emmeans::emmeans(model, stats::as.formula(paste("~", term, "| level")),
+                   at = at, regrid = "log") |>
+    emmeans::contrast(list(ratio = c(-1, 1)), by = "level", type = "response") |>
+    summary(infer = TRUE) |> as.data.frame() |> std_ci() |>
+    transmute(model = model_name, term = term, level,
+              pct = (ratio - 1) * 100, lo = (lower - 1) * 100, hi = (upper - 1) * 100,
+              p = p.value)
+}
+
+ratio_by_scale <- purrr::imap_dfr(cross_int, function(m, nm)
+  bind_rows(get_scale_ratio(m, nm, "planting_pred"),
+            get_scale_ratio(m, nm, "browsing_pred")))
+
+ratio_by_scale %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+
+
+
+
+# run richness on subplot level, account for stem number -----------------
+d_plot_rich <- both_levels_crossscale %>% filter(level == "plot")
+
+m_rich_plot0     <- update(fin.models.all_spatial$rich, . ~ . - level, data = d_plot_rich)
+m_rich_plot_dens <- update(m_rich_plot0, . ~ . + log1p(dens_ha))
+
+summary(m_rich_plot0)$p.table[c("planting_pred", "browsing_pred"), ]
+summary(m_rich_plot_dens)$p.table[c("planting_pred", "browsing_pred", "log1p(dens_ha)"), ]
+
+# does density drives richness?
+# richness: does the planting association survive adjusting for stems, at each scale?
+m_rich_cross_dens <- update(cross_int$rich,
+                            . ~ . + log1p(dens_ha) + log1p(dens_ha):level,
+                            data = both_levels_crossscale)
+summary(m_rich_cross_dens)$p.table
+
+# fix for ration table for m_rich_cross_dens
+b <- coef(m_rich_cross_dens); V <- vcov(m_rich_cross_dens)
+
+lin_pct <- function(terms) {
+  L <- setNames(rep(0, length(b)), names(b)); L[terms] <- 1
+  est <- sum(L * b); se <- sqrt(drop(t(L) %*% V %*% L))
+  c(pct = (exp(est) - 1) * 100,
+    lo  = (exp(est - 1.96 * se) - 1) * 100,
+    hi  = (exp(est + 1.96 * se) - 1) * 100,
+    p   = 2 * pnorm(-abs(est / se)))
+}
+
+round(rbind(
+  subplot = lin_pct("planting_pred"),
+  plot    = lin_pct(c("planting_pred", "planting_pred:levelplot"))), 3)
+
+
+# subplot only: all subplots vs stocked subplots (dens_ha > 0)
+d_sub_rich <- both_levels_crossscale %>% filter(level == "subplot")
+m_rich_sub0        <- update(fin.models.all_spatial$rich, . ~ . - level, data = d_sub_rich)
+m_rich_sub_stocked <- update(m_rich_sub0, data = d_sub_rich %>% filter(dens_ha > 0))
+summary(m_rich_sub0)$p.table[c("planting_pred", "browsing_pred"), ]
+summary(m_rich_sub_stocked)$p.table[c("planting_pred", "browsing_pred"), ]
+
+
+
 # quickly check how the elevation looks like in significant models
 # check how the elevation look slike
 
