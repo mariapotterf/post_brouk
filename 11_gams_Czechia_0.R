@@ -613,6 +613,11 @@ p_species_alluvial <-
 
 p_species_alluvial
 
+ggsave("outFigsCZ/fig_p_species_alluvial.png", 
+       p_species_alluvial,
+       width =4 , height = 7, dpi = 300, bg = 'white')
+
+
 
 ### Summary table species shares per year -----------------------
 #### ── bind top species + other 
@@ -1979,7 +1984,7 @@ tab_nice <- tab_sub %>%
   ) %>%
   arrange(factor(Planting, levels = c("Yes", "No", "Total")))
 
-library(flextable)
+
 b_thick <- flextable::fp_border_default(width = 1.5)
 b_thin  <- flextable::fp_border_default(width = 0.75)
 
@@ -2470,17 +2475,6 @@ m_spruce_binom_nospatial   <- fit_share_binomial("stems_spruce",         spatial
 m_tolerant_binom_nospatial <- fit_share_binomial("stems_more_tolerant",  spatial = FALSE)
 
 
-# contrast along management edges (eg, i have very few plots that are only protected, but not planted)
-library(emmeans)
-# planting 0 -> 1 at NO browsing protection (bottom edge, dense at both ends)
-emmeans(fin.models.all_spatial$spruce, ~ planting_intensity,
-        at = list(planting_intensity = c(0, 1), anti_browsing_intensity = 0),
-        type = "response") |> pairs(reverse = TRUE, type = "response")
-
-# browsing 0 -> 1 at FULL planting (right edge)
-emmeans(fin.models.all_spatial$spruce, ~ anti_browsing_intensity,
-        at = list(anti_browsing_intensity = c(0, 1), planting_intensity = 1),
-        type = "response") |> pairs(reverse = TRUE, type = "response")
 
 
 spruce_plot_df <- df_share_counts %>%
@@ -2495,9 +2489,6 @@ spruce_plot_df <- df_share_counts %>%
   )
 
 
-df_share_counts |> 
- filter(planting_intensity == 0.5) |> 
-  View()
 
 p_spruce_by_intensity <- spruce_plot_df |> 
   mutate(
@@ -2516,6 +2507,8 @@ p_spruce_by_intensity <- spruce_plot_df |>
   labs(x = "Management intensity (share of subplots managed)",
        y = "Norway spruce share [%]") +
   theme_paper()
+
+p_spruce_by_intensity
 
 ggsave("outFigsCZ/p_spruce_by_intensity.png", p_spruce_by_intensity,
        width = 7, height = 3.5, dpi = 300, bg = "white")
@@ -2633,45 +2626,45 @@ compare_mng_structure <- function(response, data, family,
 }
 
 # ── run all seven responses, without and with the spatial smooth 
-# ── run all seven responses, without and with the spatial smooth
-cross_args <- list(planting_term = "planting_pred", 
-                   browsing_term = "browsing_pred",
-                   fixed_terms = c("year_f", "level", "elev_100"), 
-                   scale_label = "cross-scale")
-share_args <- list(planting_term = "planting_intensity", 
-                   browsing_term = "anti_browsing_intensity",
-                   fixed_terms = c("year_f", "elev_100"), 
-                   scale_label = "plot")
-plot_args  <- list(planting_term = "planting_intensity", 
-                   browsing_term = "anti_browsing_intensity",
-                   scale_label = "plot")
+# uncomment AIC as it is running for a long time
+# cross_args <- list(planting_term = "planting_pred", 
+#                    browsing_term = "browsing_pred",
+#                    fixed_terms = c("year_f", "level", "elev_100"), 
+#                    scale_label = "cross-scale")
+# share_args <- list(planting_term = "planting_intensity", 
+#                    browsing_term = "anti_browsing_intensity",
+#                    fixed_terms = c("year_f", "elev_100"), 
+#                    scale_label = "plot")
+# plot_args  <- list(planting_term = "planting_intensity", 
+#                    browsing_term = "anti_browsing_intensity",
+#                    scale_label = "plot")
 
-aic_specs <- list(
-  c(list(response = "mean_hgt",          data = both_levels_crossscale %>% filter(mean_hgt < 6),
-         family = Gamma(link = "log"), k_tsd = 4), cross_args),
-  c(list(response = "cv_hgt_pos",        data = both_levels_crossscale,
-         family = Gamma(link = "log") , #tw(link = "log"), 
-         k_tsd = 6), cross_args),
-  c(list(response = "effective_numbers", data = both_levels_crossscale,
-         family = Gamma(link = "log"), k_tsd = 3), cross_args),
-  c(list(response = "sp_richness",       data = both_levels_crossscale,
-         family = poisson(link = "log"), k_tsd = 6), cross_args),
-  c(list(response = "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)",
-         data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4), share_args),
-  c(list(response = "cbind(stems_spruce, total_stems - stems_spruce)",
-         data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4), share_args),
-  c(list(response = "beta_bray_clamped", data = df_beta_bray_model,
-         family = betar(), k_tsd = NULL,
-         fixed_terms = c("year_f", "n_subplots_nonempty", "elev_100")), plot_args)
-)
-
-aic_runs <- purrr::map(c(FALSE, TRUE), function(use_spatial) {
-  purrr::map(aic_specs, function(spec) do.call(compare_mng_structure, c(spec, list(spatial = use_spatial))))
-}) %>% purrr::flatten()
-
-aic_structure_table <- purrr::map_dfr(aic_runs, "aic")
-lrt_structure_table <- purrr::map_dfr(aic_runs, "lrt")
-
+# aic_specs <- list(
+#   c(list(response = "mean_hgt",          data = both_levels_crossscale %>% filter(mean_hgt < 6),
+#          family = Gamma(link = "log"), k_tsd = 4), cross_args),
+#   c(list(response = "cv_hgt_pos",        data = both_levels_crossscale,
+#          family = Gamma(link = "log") , #tw(link = "log"), 
+#          k_tsd = 6), cross_args),
+#   c(list(response = "effective_numbers", data = both_levels_crossscale,
+#          family = Gamma(link = "log"), k_tsd = 3), cross_args),
+#   c(list(response = "sp_richness",       data = both_levels_crossscale,
+#          family = poisson(link = "log"), k_tsd = 6), cross_args),
+#   c(list(response = "cbind(stems_more_tolerant, total_stems - stems_more_tolerant)",
+#          data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4), share_args),
+#   c(list(response = "cbind(stems_spruce, total_stems - stems_spruce)",
+#          data = df_share_counts, family = binomial(link = "logit"), k_tsd = 4), share_args),
+#   c(list(response = "beta_bray_clamped", data = df_beta_bray_model,
+#          family = betar(), k_tsd = NULL,
+#          fixed_terms = c("year_f", "n_subplots_nonempty", "elev_100")), plot_args)
+# )
+# 
+# aic_runs <- purrr::map(c(FALSE, TRUE), function(use_spatial) {
+#   purrr::map(aic_specs, function(spec) do.call(compare_mng_structure, c(spec, list(spatial = use_spatial))))
+# }) %>% purrr::flatten()
+# 
+# aic_structure_table <- purrr::map_dfr(aic_runs, "aic")
+# lrt_structure_table <- purrr::map_dfr(aic_runs, "lrt")
+# 
 # any fit warnings?
 aic_structure_table %>% filter(warning_msg != "") %>% select(response, spatial, model, warning_msg)
 
@@ -2755,19 +2748,6 @@ sjPlot::tab_df(aic_structure_supp,
 write.csv(aic_structure_table, "outTable/aic_management_structure_all.csv", row.names = FALSE)
 write.csv(lrt_structure_table, "outTable/lrt_management_structure_all.csv", row.names = FALSE)
 
-# 
-# 
-# 
-# # random-effect standard deviations (is plot variance estimated well away from 0?)
-# purrr::iwalk(fin.models.all_spatial, function(m, nm) {
-#   cat("\n", nm, "\n"); print(mgcv::gam.vcomp(m))
-# })
-# 
-# # observations per plot in each modelling dataset
-# purrr::map(list(spruce = spruce_share_plot, tolerant = share_more_tolerant_plot,
-#                 bray = df_beta_bray_model),
-#            ~ table(table(.x$plot_id)))
-# 
 
 
 
@@ -2891,36 +2871,6 @@ summary(m_bray_ord)
 
 
 # test drough t as continous variables
-d_cwm <- both_levels_crossscale %>%
-  filter(level == "plot", !is.na(CWM_drought)) %>%          # 328 plot surveys, same n as the share model
-  mutate(plot_id = factor(plot_id))
-
-m_cwm <- update(fin.models.all_spatial$adapt, CWM_drought ~ ., data = d_cwm, family = Gamma(link = "log"))
-appraise(m_cwm); summary(m_cwm)
-emmeans(m_cwm, pairwise ~ planting_intensity, at = list(planting_intensity = c(0, 1)))$contrasts
-emmeans(m_cwm, pairwise ~ anti_browsing_intensity, at = list(anti_browsing_intensity = c(0, 1)))$contrasts
-
-# variant without spruce (non-spruce stems only)
-# 2) variant without spruce, with your naming (dat_regen)
-cwm_nosp <- dat_regen %>%
-  filter(!is.na(n), species != "piab", !is.na(Drought_tolerance)) %>%
-  group_by(plot_id = as.character(plot), year) %>%
-  summarise(CWM_nosp = weighted.mean(Drought_tolerance, n), .groups = "drop")
-
-d_cwm_nosp <- d_cwm %>%
-  mutate(plot_id = as.character(plot_id)) %>%
-  inner_join(cwm_nosp, by = c("plot_id", "year")) %>%
-  mutate(plot_id = factor(plot_id))
-
-m_cwm_g <- update(m_cwm, family = Gamma(link = "log"))
-appraise(m_cwm_g)
-summary(m_cwm_g)
-
-m_cwm_nosp <- update(m_cwm_g, CWM_nosp ~ ., data = d_cwm_nosp)
-appraise(m_cwm_nosp)
-summary(m_cwm_nosp)
-
-
 # ## Final model list
 fin.models.all <- list(
   hgt   = gam_mean_hgt_cross,
@@ -2934,11 +2884,6 @@ fin.models.all <- list(
 
 lapply(fin.models.all, summary)
 
-#gratia::appraise(fin.models.all$beta_bray)   # Bray
-
-plot_df_cz %>% summarise(across(c(beta_jaccard_mean, beta_bray_mean),
-                                list(at_0 = ~ sum(.x <= 0.001, na.rm = TRUE),
-                                     at_1 = ~ sum(.x >= 0.999, na.rm = TRUE))))
 
 
 
