@@ -2723,8 +2723,10 @@ aic_structure_supp <- aic_structure_table %>%
   arrange(Response, `Delta AIC`)
 print(aic_structure_supp, n = Inf)
 
-resp_lab <- c(mean_hgt = "Mean height", cv_hgt_pos = "CV of height",
-              effective_numbers = "Effective species", sp_richness = "Species richness",
+resp_lab <- c(mean_hgt = "Mean height", 
+              cv_hgt_pos = "CV of height",
+              effective_numbers = "Effective species", 
+              sp_richness = "Species richness",
               beta_bray_clamped = "Bray-Curtis dissimilarity",
               tolerant_share_binom = "Drought-tolerant share",
               spruce_share_binom = "Norway spruce share")
@@ -2991,8 +2993,42 @@ fin.models.all_spatial <- models_with_spatial
 
 lapply(fin.models.all_spatial, summary)
 
-# check interaction ebtween richness and level: inetraction allows different slope per variable
-# Does the management effect differ between subplot and plot? ----------------
+# test if better to run drought tolerance as continous instead of shares?
+d_cwm <- both_levels_crossscale %>%
+  filter(level == "plot", !is.na(CWM_drought)) %>%          # 328 plot surveys, same n as the share model
+  mutate(plot_id = factor(plot_id))
+
+m_cwm <- update(fin.models.all_spatial$adapt, CWM_drought ~ ., data = d_cwm, family = Gamma(link = "log"))
+appraise(m_cwm); summary(m_cwm)
+emmeans(m_cwm, pairwise ~ planting_intensity, at = list(planting_intensity = c(0, 1)))$contrasts
+emmeans(m_cwm, pairwise ~ anti_browsing_intensity, at = list(anti_browsing_intensity = c(0, 1)))$contrasts
+
+# variant without spruce (non-spruce stems only)
+# 2) variant without spruce, with your naming (dat_regen)
+cwm_nosp <- dat_regen %>%
+  filter(!is.na(n), species != "piab", !is.na(Drought_tolerance)) %>%
+  group_by(plot_id = as.character(plot), year) %>%
+  summarise(CWM_nosp = weighted.mean(Drought_tolerance, n), .groups = "drop")
+
+d_cwm_nosp <- d_cwm %>%
+  mutate(plot_id = as.character(plot_id)) %>%
+  inner_join(cwm_nosp, by = c("plot_id", "year")) %>%
+  mutate(plot_id = factor(plot_id))
+
+m_cwm_g <- update(m_cwm, family = Gamma(link = "log"))
+appraise(m_cwm_g)
+summary(m_cwm_g)
+
+m_cwm_nosp <- update(m_cwm_g, CWM_nosp ~ ., data = d_cwm_nosp)
+appraise(m_cwm_nosp)
+summary(m_cwm_nosp)
+
+
+
+
+# check interaction ebtween richness and level: intraction allows different slope per variable
+# Does the management effect differ between subplot and plot? 
+
 cross_int <- purrr::map(fin.models.all_spatial[c("hgt", "cvpos", "eff", "rich")],
                         ~ update(.x, . ~ . + planting_pred:level + browsing_pred:level))
 
@@ -3094,7 +3130,7 @@ res_plots <- purrr::imap(fin.models.all_spatial, function(m, nm) {
 })
 
 p_resid <- wrap_plots(res_plots, nrow = 2)
-p_resid
+#p_resid
 #ggsave("outFigsCZ/residuals_all_models.png", p_resid,
  #      width = 14, height = 24, dpi = 200, bg = "white")
 
@@ -3151,6 +3187,8 @@ autocorr_compare <- bind_rows(
 
 print(autocorr_compare, n = Inf)
 
+
+# 
 
 
 
@@ -3831,7 +3869,7 @@ mix_check <- both_levels_crossscale %>%         # CHANGED: was both_levels_cz
 mix_check %>% count(year, planting_type)
 mix_check %>% count(year, browsing_type)
 
-
+##### W-B -----------------------------------------------------------
 df_wb <- both_levels_crossscale %>%
   filter(level == "subplot") %>%
   group_by(plot_id, year) %>%                                  # plot-survey
@@ -4434,7 +4472,7 @@ wb_spruce   <- convert_wb_table(m_spruce_sub)
 wb_tolerant <- convert_wb_table(m_tolerant_sub)
 
 
-# 1) combine the tables (pct, pct_lo, pct_hi are already in % change) ---------------
+# combine the tables (pct, pct_lo, pct_hi are already in % change) 
 # same labels as the joint figure (Bray-Curtis is not part of this plot)
 wb_resp_lab <- response_labels[c("hgt", "cvpos", "eff", "rich", "adapt", "spruce")]
 
@@ -4483,7 +4521,7 @@ wb_blank <- data.frame(measure = c("Browsing protection", "Browsing protection",
                                    "Planting", "Planting"),
                        r       = c(0.17, 6.8, 0.35, 14))
 
-# ---- plot ----
+# plot
 p_within_between <- ggplot(wb_fig_df, aes(r, response, colour = response,
                                           shape = scope, alpha = scope)) +
   geom_blank(data = wb_blank, aes(x = r), inherit.aes = FALSE) +
@@ -4538,8 +4576,7 @@ ggsave("outFigsCZ/p_within_between.png", p_within_between,
        width = 7, height = 3.7, dpi = 300, bg = "white")
 
 
-# --------------------------------------------------------------------------
-
+##### Export WB table 
 wb_tab_long <- purrr::imap_dfr(wb_list, function(t, nm) {
   t %>% mutate(
     response = nm,
@@ -4574,8 +4611,8 @@ save_as_docx(ft_wb_all, path = "outTable/within_between_all_responses.docx")
 
 
 
-# plot alternative instead of ODDS
-# ---- 1. absolute change from one coefficient (0 -> 1), other terms at their means
+# GAMS: plot change and absolute values instead of ODDS ------------------------------
+# 1. absolute change from one coefficient (0 -> 1), other terms at their means
 typical_row <- function(d, vars) {
   out <- d[1, vars, drop = FALSE]
   for (v in vars) {
@@ -4602,7 +4639,7 @@ abs_change <- function(m, d, term) {
          hi  = inv(eta0 + b + z*se) - inv(eta0))
 }
 
-# ---- 2. all six models x four terms
+# 2. all six models x four terms
 wb_mods <- list(
   hgt    = list(m_hgt_wb,       df_wb),
   cvpos  = list(m_cv_wb,        df_wb),
@@ -4623,7 +4660,7 @@ wb_abs_df <- imap_dfr(wb_mods, function(x, key) {
   mutate(across(c(est, lo, hi), ~ if_else(key %in% c("adapt", "spruce"), .x * 100, .x)),
          response = factor(key, levels = names(response_labels), labels = response_labels))
 
-# ---- 3. p (within = between) labels, same as before
+# 3. p (within = between) labels, same as before
 wb_p_lab_abs <- wb_p_lab %>%
   mutate(key = names(wb_resp_lab)[match(as.character(response), wb_resp_lab)],
          response = factor(key, levels = names(response_labels), 
@@ -4633,7 +4670,6 @@ wb_p_lab_abs <- wb_p_lab %>%
 # colours: already keyed by the new labels
 wb_cols_abs <- wb_cols
 
-# ---- 4. plot
 # ---- 4. plot: one panel per response (own x scale), planting and browsing as rows inside
 wb_abs_df  <- wb_abs_df  %>% mutate(measure = factor(measure, levels = c("Browsing protection", "Planting")))
 wb_p_lab_abs <- wb_p_lab_abs %>% mutate(measure = factor(measure, levels = c("Browsing protection", "Planting")))
@@ -4679,3 +4715,332 @@ p_within_between_abs
 
 ggsave("outFigsCZ/p_within_between_abs.png", p_within_between_abs,
        width = 5, height = 6, dpi = 300, bg = "white")
+
+
+
+# 20261221 -------------------------------------------------------------------
+
+# A. Richness per scale for the management figure ------------------------------
+form_rich_scale <- sp_richness ~ planting_pred + browsing_pred + elev_100 +
+  s(time_snc_full_disturbance, k = 6) + year_f +
+  s(plot_id, bs = "re") + s(x, y, bs = "tp", k = 20)
+
+d_rich_sub  <- both_levels_crossscale %>% filter(level == "subplot")
+d_rich_plot <- both_levels_crossscale %>% filter(level == "plot")
+
+gam_rich_sub     <- gam(form_rich_scale, data = d_rich_sub,
+                        family = quasipoisson(link = "log"), method = "REML")
+gam_rich_sub_stk <- gam(form_rich_scale, data = d_rich_sub %>% filter(dens_ha > 0),
+                        family = quasipoisson(link = "log"), method = "REML")
+gam_rich_plot    <- gam(form_rich_scale, data = d_rich_plot,
+                        family = quasipoisson(link = "log"), method = "REML")
+
+fin.models.mng <- c(fin.models.all_spatial[c("hgt", "cvpos", "eff")],
+                    list(rich_sub = gam_rich_sub, rich_sub_stk = gam_rich_sub_stk,
+                         rich_plot = gam_rich_plot),
+                    fin.models.all_spatial[c("beta_bray", "adapt", "spruce")])
+
+response_labels_sc <- c(
+  hgt = "Mean height [m]", cvpos = "CV [%]", eff = "Effective species [#]",
+  rich_sub = "Richness, subplot\n(all) [#]", rich_sub_stk = "Richness, subplot\n(stocked) [#]",
+  rich_plot = "Richness, plot [#]",
+  beta_bray = "Bray-Curtis\ndissimilarity [dim.]",
+  adapt = "More drought-tolerant\nshare [%]", spruce = "Norway spruce\nshare [%]")
+
+response_colors_sc <- c(response_colors,
+                        setNames(rep("#8073ac", 3), response_labels_sc[c("rich_sub", "rich_sub_stk", "rich_plot")]))
+
+emm_mng_sc <- purrr::map_dfr(names(fin.models.mng), function(nm)
+  bind_rows(get_mng_emm(fin.models.mng[[nm]], nm, "planting_intensity"),
+            get_mng_emm(fin.models.mng[[nm]], nm, "anti_browsing_intensity")))
+
+emm_mng2_sc <- emm_mng_sc %>%
+  mutate(intensity     = case_when(focal_term == "planting_intensity"      ~ planting_intensity,
+                                   focal_term == "anti_browsing_intensity" ~ anti_browsing_intensity),
+         response_plot = dplyr::coalesce(response, prob, rate),
+         response_lab  = recode(model, !!!response_labels_sc),
+         term          = recode(focal_term, !!!term_labels))
+
+ratio_mng_sc <- purrr::map_dfr(names(fin.models.mng), function(nm)
+  bind_rows(get_mng_ratio(fin.models.mng[[nm]], nm, "planting_intensity"),
+            get_mng_ratio(fin.models.mng[[nm]], nm, "anti_browsing_intensity")))
+
+ratio_mng_sc %>% mutate(across(where(is.numeric), ~ round(.x, 2)))   # table for the MS
+
+df_pair_bars_sc <- emm_mng2_sc %>%
+  select(model, focal_term, response_lab, intensity, response_plot, lower.CL, upper.CL) %>%
+  mutate(across(c(response_plot, lower.CL, upper.CL),
+                ~ if_else(model %in% c("adapt", "spruce", "cvpos"), .x * 100, .x))) %>%
+  left_join(ratio_mng_sc %>% transmute(model, focal_term, p.value = p_contrast,
+                                       p_label = ifelse(p_contrast < 0.001, "<0.001",
+                                                        formatC(p_contrast, format = "f", digits = 3))),
+            by = c("model", "focal_term")) %>%
+  arrange(match(model, names(response_labels_sc))) %>%
+  mutate(intensity_f   = factor(intensity, levels = c(0, 1), labels = c("absent", "present")),
+         fill_present  = unname(response_colors_sc[as.character(response_lab)]),
+         fill_hex      = if_else(intensity == 1, fill_present, scales::alpha(fill_present, 0.35)),
+         response_lab  = factor(response_lab, levels = unique(response_lab)),
+         p_text        = if_else(p_label == "<0.001", "p < 0.001", paste0("p = ", p_label)))
+
+plot_mng_pairs_row_sc <- function(df, focal_term_name, row_label, show_strip = TRUE) {
+  df_row   <- df %>% filter(focal_term == focal_term_name)
+  df_ptext <- df_row %>% distinct(response_lab, p_text, p.value) %>%
+    mutate(p_face = if_else(p.value < 0.05, "bold", "plain"))
+  ggplot(df_row, aes(intensity_f, response_plot, fill = fill_hex)) +
+    geom_col(width = 0.6, colour = "black", linewidth = 0.4) +
+    geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.15) +
+    geom_text(aes(y = upper.CL,
+                  label = ifelse(response_plot >= 10, sprintf("%.1f", response_plot),
+                                 sprintf("%.2f", response_plot))),
+              vjust = -0.5, size = 2) +
+    geom_text(data = df_ptext, aes(x = 1.5, y = Inf, label = p_text, fontface = p_face),
+              inherit.aes = FALSE, vjust = 1.4, size = 2) +
+    scale_fill_identity() +
+    scale_y_continuous(expand = expansion(mult = c(0, 0.25))) +
+    facet_wrap(~ response_lab, scales = "free_y", nrow = 1,
+               labeller = labeller(response_lab = label_wrap_gen(width = 15))) +
+    labs(x = NULL, y = row_label) +
+    theme_classic(base_size = 7) +
+    theme(strip.background = element_blank(),
+          strip.text = if (show_strip) element_text(face = "plain", size = 7.5) else element_blank())
+}
+
+p_pairs_planting_sc <- plot_mng_pairs_row_sc(df_pair_bars_sc, "planting_intensity", "Planting", TRUE)
+p_pairs_browsing_sc <- plot_mng_pairs_row_sc(df_pair_bars_sc, "anti_browsing_intensity", "Browsing protection", FALSE)
+p_pairs_two_rows_sc <- p_pairs_planting_sc / p_pairs_browsing_sc +
+  plot_annotation(tag_levels = list(c("[a]", "[b]")))
+p_pairs_two_rows_sc
+
+ggsave("outFigsCZ/p_pairs_two_rows_scale.png", p_pairs_two_rows_sc,
+       width = 9, height = 3.5, dpi = 300, bg = "white")
+
+
+# B. Density-adjusted sensitivity -----------------------------------------------
+cross_dens <- purrr::imap(cross_int, function(m, nm) {
+  d <- both_levels_crossscale
+  if (nm == "hgt") d <- d %>% filter(mean_hgt < 6)
+  update(m, . ~ . + log1p(dens_ha) + log1p(dens_ha):level, data = d)
+})
+
+lin_pct_m <- function(m, terms) {
+  b <- coef(m); V <- vcov(m)
+  L <- setNames(rep(0, length(b)), names(b)); L[terms] <- 1
+  est <- sum(L * b); se <- sqrt(drop(t(L) %*% V %*% L))
+  tibble(pct = (exp(est) - 1) * 100, lo = (exp(est - 1.96 * se) - 1) * 100,
+         hi = (exp(est + 1.96 * se) - 1) * 100, p = 2 * pnorm(-abs(est / se)))
+}
+
+dens_adj <- purrr::imap_dfr(cross_dens, function(m, nm)
+  bind_rows(
+    lin_pct_m(m, "planting_pred")                               %>% mutate(model = nm, scale = "subplot"),
+    lin_pct_m(m, c("planting_pred", "planting_pred:levelplot")) %>% mutate(model = nm, scale = "plot")))
+dens_adj %>% mutate(across(where(is.numeric), ~ round(.x, 2)))
+
+
+
+# C. Elevation effect ----------------------------------------------------------
+me      <- mean(plot_coords$elev, na.rm = TRUE)
+elev_at <- (c(400, 600) - me) / 100
+
+emm_elev <- purrr::imap_dfr(fin.models.all_spatial[c("spruce", "adapt")], function(m, nm)
+  as.data.frame(emmeans::emmeans(m, ~ elev_100, at = list(elev_100 = elev_at), type = "response")) %>%
+    mutate(model = nm, elev_m = c(400, 600)))
+emm_elev   # Fable: spruce 11% -> 25%, drought-tolerant 52% -> 36% (400 -> 600 m)
+
+elev_pred <- purrr::imap_dfr(fin.models.all_spatial[c("spruce", "adapt")], function(m, nm)
+  as.data.frame(ggeffects::ggpredict(m, terms = "elev_100 [all]")) %>%
+    mutate(model = nm, elev_m = x * 100 + me))
+
+elev_obs <- df_share_counts %>%
+  transmute(elev_m = elev_100 * 100 + me,
+            spruce = 100 * stems_spruce / total_stems,
+            adapt  = 100 * stems_more_tolerant / total_stems) %>%
+  pivot_longer(c(spruce, adapt), names_to = "model", values_to = "share")
+
+elev_lab <- c(spruce = "Norway spruce share", adapt = "More drought-tolerant share")
+
+elev_p <- purrr::imap_dfr(fin.models.all_spatial[c("spruce", "adapt")], function(m, nm) {
+  pt <- summary(m)$p.table
+  tibble(model = nm, OR = exp(pt["elev_100", 1]), p = pt["elev_100", 4])
+}) %>%
+  mutate(lab = paste0("OR per 100 m = ", sprintf("%.2f", OR), "\n",
+                      ifelse(p < 0.001, "p < 0.001", paste0("p = ", formatC(p, format = "f", digits = 3)))),
+         face = if_else(p < 0.05, "bold", "plain"))
+
+p_elev_effect <- ggplot() +
+  geom_point(data = elev_obs, aes(elev_m, share), alpha = 0.3, size = 0.9, colour = "grey40") +
+  geom_ribbon(data = elev_pred, aes(elev_m, ymin = 100 * conf.low, ymax = 100 * conf.high, fill = model),
+              alpha = 0.25) +
+  geom_line(data = elev_pred, aes(elev_m, 100 * predicted, colour = model), linewidth = 0.8) +
+  geom_text(data = elev_p, aes(x = 500, y = Inf, label = lab, fontface = face),
+            hjust = -0.1, vjust = 1.3, size = 2.6, inherit.aes = FALSE) +
+  scale_colour_manual(values = c(spruce = "#1a5c1a", adapt = "#d73027"), guide = "none") +
+  scale_fill_manual(values   = c(spruce = "#1a5c1a", adapt = "#d73027"), guide = "none") +
+  facet_wrap(~ model, labeller = labeller(model = elev_lab)) +
+  labs(x = "Elevation [m a.s.l.]", y = "Share of stems [%]") +
+  theme_paper() + theme(strip.background = element_blank())
+
+p_elev_effect
+
+ggsave("outFigsCZ/p_elev_effect.png", p_elev_effect, width = 6, height = 3, dpi = 300, bg = "white")
+
+
+
+# D. Within-between: compare with Fable -----------------------------------------
+wb_spruce   %>% select(term, pct, pct_lo, pct_hi, p) %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+wb_tolerant %>% select(term, pct, pct_lo, pct_hi, p) %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+wb_p_all <- purrr::imap_dfr(wb_list, ~ tibble(response = .y,
+                                              measure  = c("Planting", "Browsing protection"),
+                                              p_wb     = c(attr(.x, "p_within_eq_between"),
+                                                           attr(.x, "p_brows_wb")))) %>%
+  mutate(p_holm = p.adjust(p_wb, method = "holm"))
+wb_p_all %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+
+
+# E1. Plot richness by planting intensity (0.5 merged into 0.4) ------------------
+rich_intensity_df <- both_levels_crossscale %>%
+  filter(level == "plot") %>%
+  mutate(intensity = round(planting_pred, 1),
+         intensity = if_else(near(planting_pred, 0.5), 0.4, intensity),
+         intensity = factor(intensity))
+
+p_rich_by_intensity <- ggplot(rich_intensity_df, aes(intensity, sp_richness)) +
+  geom_boxplot(outlier.shape = NA, fill = "grey90", width = 0.6) +
+  geom_jitter(width = 0.15, height = 0.12, alpha = 0.5, size = 1.3, colour = "#8073ac") +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 2, fill = "red") +
+  stat_summary(fun.data = function(x) data.frame(y = 10.2, label = length(x)), geom = "text", size = 3) +
+  coord_cartesian(ylim = c(0, 10.8)) +
+  labs(x = "Planting intensity (share of subplots planted)", y = "Species richness per plot [#]") +
+  theme_paper()
+p_rich_by_intensity
+ggsave("outFigsCZ/p_rich_by_intensity.png", p_rich_by_intensity, width = 5, height = 3.2, dpi = 300, bg = "white")
+
+# E2. Subplot richness classes by planting ---------------------------------------
+rich_sub_share <- both_levels_crossscale %>%
+  filter(level == "subplot") %>%
+  mutate(rich_class = factor(pmin(sp_richness, 4), levels = 0:4, labels = c("0", "1", "2", "3", "4+")),
+         planting_f = factor(planting_pred, levels = c(0, 1), labels = c("No planting", "Planting"))) %>%
+  count(planting_f, rich_class) %>%
+  group_by(planting_f) %>%
+  mutate(share = 100 * n / sum(n), planting_lab = paste0(planting_f, " (n = ", sum(n), ")")) %>%
+  ungroup()
+
+p_rich_sub_planting <- ggplot(rich_sub_share, aes(rich_class, share, fill = planting_lab)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.7, colour = "black", linewidth = 0.3) +
+  scale_fill_manual(values = c("#d9d5e8", "#8073ac"), name = NULL) +
+  labs(x = "Species richness per subplot [#]", y = "Share of subplots [%]") +
+  theme_paper() + theme(legend.position = c(0.8, 0.85))
+p_rich_sub_planting
+ggsave("outFigsCZ/p_rich_sub_planting.png", p_rich_sub_planting, width = 4.5, height = 3, dpi = 300, bg = "white")
+
+
+
+# F. Bray-Curtis: add stem density ---------------------------------------------
+d_bray      <- df_beta_bray_model %>% add_xy()
+m_bray_dens <- update(fin.models.all_spatial$beta_bray, . ~ . + log1p(dens_ha), data = d_bray)
+
+summary(fin.models.all_spatial$beta_bray)$p.table[c("planting_intensity", "anti_browsing_intensity"), ]
+summary(m_bray_dens)$p.table[c("planting_intensity", "anti_browsing_intensity", "log1p(dens_ha)"), ]
+cor(d_bray_null$obs, d_bray_null$beta_bray_clamped, use = "complete.obs")
+
+
+# G. Drought: share stems vs continuous score -----------------------------------------
+drought_compare <- purrr::imap_dfr(
+  list(share_binomial = fin.models.all_spatial$adapt, cwm_gamma = m_cwm_g, cwm_no_spruce = m_cwm_nosp),
+  function(m, nm) {
+    pt <- summary(m)$p.table
+    tibble(model = nm, term = c("planting_intensity", "anti_browsing_intensity", "elev_100"),
+           est = pt[term, 1], se = pt[term, 2], ratio = exp(est), p = pt[term, 4])
+  })
+drought_compare %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+
+# H. Bray-Curtis null model -------------------------------------------------------
+set.seed(100)
+bc_null_one <- function(d, n_sim = 499) {
+  X <- d %>% group_by(subplot, species) %>% summarise(n = sum(n), .groups = "drop") %>%
+    pivot_wider(names_from = species, values_from = n, values_fill = 0) %>%
+    select(-subplot) %>% as.matrix()
+  X <- X[rowSums(X) > 0, , drop = FALSE]
+  if (nrow(X) < 2) return(tibble(obs = NA_real_, exp = NA_real_, sd = NA_real_))
+  obs  <- mean(vegan::vegdist(X, "bray"))
+  pool <- rep(seq_len(ncol(X)), colSums(X))
+  grp  <- rep(seq_len(nrow(X)), rowSums(X))
+  sim  <- replicate(n_sim, {
+    g <- sample(grp)
+    Y <- unclass(table(factor(g, levels = seq_len(nrow(X))), factor(pool, levels = seq_len(ncol(X)))))
+    mean(vegan::vegdist(Y, "bray"))
+  })
+  tibble(obs = obs, exp = mean(sim), sd = sd(sim))
+}
+
+bc_null <- dat_regen %>%
+  mutate(plot = as.character(plot)) %>%
+  filter(!is.na(n), n > 0, !is.na(species), !species %in% c("", "ots1")) %>%
+  group_by(plot, year) %>%
+  group_modify(~ bc_null_one(.x)) %>%
+  ungroup() %>%
+  mutate(dev = obs - exp, ses = if_else(sd > 0, (obs - exp) / sd, NA_real_))
+
+d_bray_null <- d_bray %>%
+  mutate(plot = as.character(plot_id)) %>%
+  inner_join(bc_null, by = c("plot", "year"))
+
+nrow(d_bray_null); cor(d_bray_null$obs, d_bray_null$beta_bray_mean, use = "complete.obs")  # should be high
+
+form_null <- dev ~ time_snc_full_disturbance + planting_intensity + anti_browsing_intensity +
+  n_subplots_nonempty + elev_100 + year_f + s(plot_id, bs = "re") + s(x, y, bs = "tp", k = 20)
+
+m_bc_dev <- gam(form_null,                  data = d_bray_null, method = "REML")
+m_bc_exp <- gam(update(form_null, exp ~ .), data = d_bray_null, method = "REML")
+m_bc_obs <- gam(update(form_null, obs ~ .), data = d_bray_null, method = "REML")
+
+bc_null_tab <- purrr::imap_dfr(list(observed = m_bc_obs, expected_null = m_bc_exp, deviation = m_bc_dev),
+                               function(m, nm) {
+                                 pt <- summary(m)$p.table[c("planting_intensity", "anti_browsing_intensity"), , drop = FALSE]
+                                 tibble(resp = nm, term = rownames(pt), est = pt[, 1], se = pt[, 2], p = pt[, 4])
+                               })
+bc_null_tab %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+
+
+# Forest plot: planting and browsing protection ----------------------------------
+forest_df <- ratio_mng_sc %>%
+  mutate(response_lab = gsub("\n", " ", recode(model, !!!response_labels_sc)),
+         response_lab = factor(response_lab, levels = rev(unique(response_lab))),
+         measure      = gsub("\n", " ", recode(focal_term, !!!term_labels)),
+         est = 1 + estimate_pct / 100, lo = 1 + lower_pct / 100, hi = 1 + upper_pct / 100,
+         sig    = p_contrast < 0.05,
+         p_lab  = ifelse(p_contrast < 0.001, "<0.001", formatC(p_contrast, format = "f", digits = 3)),
+         p_face = if_else(sig, "bold", "plain"),
+         y_pos  = as.numeric(response_lab) + if_else(measure == levels(factor(measure))[1], -0.17, 0.17),
+         col    = unname(response_colors_sc[as.character(recode(model, !!!response_labels_sc))]),
+         shape_key = paste0(measure, ", ", if_else(sig, "p < 0.05", "n.s.")))
+
+n_resp <- nlevels(forest_df$response_lab)
+unique(forest_df$shape_key)   # must give exactly the four names in shape_vals
+
+shape_vals <- c("Planting, p < 0.05" = 16, "Planting, n.s." = 1,
+                "Browsing protection, p < 0.05" = 17, "Browsing protection, n.s." = 2)
+
+p_forest_sc <- ggplot(forest_df, aes(est, y_pos, shape = shape_key)) +
+  geom_vline(xintercept = 1, linewidth = 0.3, linetype = "dashed") +
+  geom_linerange(aes(xmin = lo, xmax = hi, colour = col), orientation = "y", linewidth = 0.5) +
+  geom_point(aes(colour = col), size = 2, stroke = 0.6) +
+  geom_text(aes(x = 9, label = p_lab, fontface = p_face), colour = "grey20",
+            hjust = 0, size = 2.3, show.legend = FALSE) +
+  annotate("text", x = 9, y = n_resp + 0.6, label = "p", hjust = 0, size = 2.5, fontface = "italic") +
+  scale_y_continuous(breaks = seq_len(n_resp), labels = levels(forest_df$response_lab),
+                     expand = expansion(add = c(0.5, 0.8))) +
+  scale_x_log10(breaks = c(0.25, 0.5, 1, 2, 4), labels = c("-75", "-50", "0", "+100", "+300")) +
+  coord_cartesian(xlim = c(0.2, 14), clip = "off") +
+  scale_colour_identity() +
+  scale_shape_manual(values = shape_vals, breaks = names(shape_vals), name = NULL) +
+  guides(shape = guide_legend(nrow = 2, override.aes = list(colour = "grey30"))) +
+  labs(x = "Change in predicted response, absent to present [%]", y = NULL) +
+  theme_paper() + theme(legend.position = "top", plot.margin = margin(14, 5, 5, 5))
+p_forest_sc
+
+ggsave("outFigsCZ/p_forest_scale.png", p_forest_sc, width = 7, height = 5, dpi = 600, bg = "white")
