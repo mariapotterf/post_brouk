@@ -615,7 +615,7 @@ p_species_alluvial
 
 ggsave("outFigsCZ/fig_p_species_alluvial.png", 
        p_species_alluvial,
-       width =4 , height = 7, dpi = 300, bg = 'white')
+       width =6 , height = 5, dpi = 300, bg = 'white')
 
 
 
@@ -1942,66 +1942,6 @@ plot_df_cz %>%
   )
 
 
-### Managemnet - contingency table ------------------------------------------
-
-sub_ct <- both_levels_cz %>%
-  filter(level == "subplot") %>%
-  mutate(
-    planting = if_else(planting_intensity > 0, "Planting", "No planting"),
-    browsing = if_else(anti_browsing_intensity > 0, "Browsing protection", "No browsing protection")
-  ) %>%
-  count(planting, browsing, name = "n") %>%
-  mutate(
-    share = round(100 * n / sum(n), 1),
-    `n (share %)` = paste0(n, " (", share, "%)")
-  )
-
-# 2 x 2 table with row/column totals
-tab_sub <- sub_ct %>%
-  select(planting, browsing, `n (share %)`) %>%
-  pivot_wider(names_from = browsing, values_from = `n (share %)`) %>%
-  left_join(
-    sub_ct %>% group_by(planting) %>%
-      summarise(Total = paste0(sum(n), " (", round(100*sum(n)/sum(sub_ct$n), 1), "%)")),
-    by = "planting"
-  ) %>%
-  rename(` ` = planting)
-
-# add column totals row
-tot <- sub_ct %>% group_by(browsing) %>%
-  summarise(v = paste0(sum(n), " (", round(100*sum(n)/sum(sub_ct$n), 1), "%)")) %>%
-  pivot_wider(names_from = browsing, values_from = v) %>%
-  mutate(` ` = "Total", Total = paste0(sum(sub_ct$n), " (100%)"))
-
-tab_sub <- bind_rows(tab_sub, tot)
-tab_sub
-tab_nice <- tab_sub %>%
-  transmute(
-    Planting = c("Yes", "No", "Total")[match(` `, c("Planting", "No planting", "Total"))],
-    Yes   = `Browsing protection`,
-    No    = `No browsing protection`,
-    Total = Total
-  ) %>%
-  arrange(factor(Planting, levels = c("Yes", "No", "Total")))
-
-
-b_thick <- flextable::fp_border_default(width = 1.5)
-b_thin  <- flextable::fp_border_default(width = 0.75)
-
-ft <- flextable(tab_nice) %>%
-  add_header_row(values = c("", "Browsing protection", ""), colwidths = c(1, 2, 1)) %>%
-  set_header_labels(Planting = "Planting") %>%
-  align(align = "center", part = "all") %>%
-  align(j = 1, align = "left", part = "body") %>%
-  bold(part = "header") %>%
-  bold(i = 3, part = "body") %>%
-  bold(j = 4, part = "body") %>%
-  hline_top(border = b_thick, part = "all") %>%
-  hline_bottom(border = b_thick, part = "body") %>%
-  hline(i = 1, border = b_thin, part = "header") %>%
-  autofit()
-
-save_as_docx(ft, path = "outTable/subplot_management_contingency.docx")
 ## Compare how plots changed between 2023 and 2025 -----------------------------------
 
 # variables to show (names = columns in plot_df_cz, values = panel titles)
@@ -2260,6 +2200,70 @@ both_levels_crossscale %>%
 both_levels_crossscale %>%
   filter(level == "subplot") %>%
   count(browsing_pred)
+
+
+###### get management at subplot level -----------------
+### Managemnet - contingency table ------------------------------------------
+
+sub_ct <- both_levels_crossscale %>%
+  filter(level == "subplot") %>%
+  mutate(
+    planting = if_else(planting_pred == 1, "Planting", "No planting"),
+    browsing = if_else(browsing_pred == 1, "Browsing protection", "No browsing protection")
+  ) %>%
+  count(planting, browsing, name = "n") %>%
+  mutate(
+    share = round(100 * n / sum(n), 1),
+    `n (share %)` = paste0(n, " (", share, "%)")
+  )
+
+# 2 x 2 table with row/column totals
+tab_sub <- sub_ct %>%
+  select(planting, browsing, `n (share %)`) %>%
+  pivot_wider(names_from = browsing, values_from = `n (share %)`) %>%
+  left_join(
+    sub_ct %>% group_by(planting) %>%
+      summarise(Total = paste0(sum(n), " (", round(100*sum(n)/sum(sub_ct$n), 1), "%)")),
+    by = "planting"
+  ) %>%
+  rename(` ` = planting)
+
+# add column totals row
+tot <- sub_ct %>% group_by(browsing) %>%
+  summarise(v = paste0(sum(n), " (", round(100*sum(n)/sum(sub_ct$n), 1), "%)")) %>%
+  pivot_wider(names_from = browsing, values_from = v) %>%
+  mutate(` ` = "Total", Total = paste0(sum(sub_ct$n), " (100%)"))
+
+tab_sub <- bind_rows(tab_sub, tot)
+tab_sub
+tab_nice <- tab_sub %>%
+  transmute(
+    Planting = c("Yes", "No", "Total")[match(` `, c("Planting", "No planting", "Total"))],
+    Yes   = `Browsing protection`,
+    No    = `No browsing protection`,
+    Total = Total
+  ) %>%
+  arrange(factor(Planting, levels = c("Yes", "No", "Total")))
+
+
+b_thick <- flextable::fp_border_default(width = 1.5)
+b_thin  <- flextable::fp_border_default(width = 0.75)
+
+ft <- flextable(tab_nice) %>%
+  add_header_row(values = c("", "Browsing protection", ""), colwidths = c(1, 2, 1)) %>%
+  set_header_labels(Planting = "Planting") %>%
+  align(align = "center", part = "all") %>%
+  align(j = 1, align = "left", part = "body") %>%
+  bold(part = "header") %>%
+  bold(i = 3, part = "body") %>%
+  bold(j = 4, part = "body") %>%
+  hline_top(border = b_thick, part = "all") %>%
+  hline_bottom(border = b_thick, part = "body") %>%
+  hline(i = 1, border = b_thin, part = "header") %>%
+  autofit()
+
+save_as_docx(ft, path = "outTable/subplot_management_contingency.docx")
+
 
 
 # get the average heights on plot level per year and meadian and IQR
@@ -3573,52 +3577,52 @@ response_colors <- c(
 
 
 
-
-p_model_response <- ggplot(
-  model_intensity_all_df_pct_mng,
-  aes(x = response, y = estimate_pct, 
-      fill = response)
-) +
-  geom_hline(yintercept = 0, color = "gray40", linewidth = 0.5) +
-  #geom_col(width = 0.7, color = NA) +
-  geom_col(aes(color = plot_only, linewidth = plot_only),
-           width = 0.7) +
-  scale_color_manual(
-    values = c("TRUE" = "grey20", "FALSE" = NA),
-    name = "Measurement scale",
-    labels = c("TRUE" = "Plot level", "FALSE" = "Cross-scale"),
-    guide = guide_legend(override.aes = list(fill = "grey70"))
-  ) +
-  scale_linewidth_manual(
-    values = c("TRUE" = 0.6, "FALSE" = 0),
-    guide = "none"
-  ) +
-  geom_errorbar(aes(ymin = lower_pct, ymax = upper_pct),
-                width = 0.15, linewidth = 0.5, color = "grey30") +
-
-  geom_text(aes(label    = p_label,
-                y        = ifelse(estimate_pct >= 0, 
-                                  upper_pct + 15, 
-                                  lower_pct - 22),
-                fontface = ifelse(p.value < 0.05, "bold", "plain"),
-                vjust    = ifelse(estimate_pct >= 0, 0, 1)),
-            size = 2.5)+
-  
-  facet_wrap(~ term, ncol = 3) +
-  #scale_fill_brewer(palette = "Dark2") +
-  scale_fill_manual(values = response_colors) +
-  labs(x = "", y = "Effect on response
-       [% change relative to unmanaged baseline]") +
-  theme_classic(base_size = 8) +
-  theme(legend.position    = "none",
-        strip.text         = element_text(size = 8),
-        strip.background   = element_rect(fill = "white", color = "black", linewidth = 0.6),
-        axis.text.x        = element_text(angle = 30, hjust = 1),
-        panel.border       = element_rect(color = "black", fill = NA, linewidth = 0.6),
-        panel.grid.major.y = element_line(color = "gray90", linewidth = 0.3))
-
-
-p_model_response
+# 
+# p_model_response <- ggplot(
+#   model_intensity_all_df_pct_mng,
+#   aes(x = response, y = estimate_pct, 
+#       fill = response)
+# ) +
+#   geom_hline(yintercept = 0, color = "gray40", linewidth = 0.5) +
+#   #geom_col(width = 0.7, color = NA) +
+#   geom_col(aes(color = plot_only, linewidth = plot_only),
+#            width = 0.7) +
+#   scale_color_manual(
+#     values = c("TRUE" = "grey20", "FALSE" = NA),
+#     name = "Measurement scale",
+#     labels = c("TRUE" = "Plot level", "FALSE" = "Cross-scale"),
+#     guide = guide_legend(override.aes = list(fill = "grey70"))
+#   ) +
+#   scale_linewidth_manual(
+#     values = c("TRUE" = 0.6, "FALSE" = 0),
+#     guide = "none"
+#   ) +
+#   geom_errorbar(aes(ymin = lower_pct, ymax = upper_pct),
+#                 width = 0.15, linewidth = 0.5, color = "grey30") +
+# 
+#   geom_text(aes(label    = p_label,
+#                 y        = ifelse(estimate_pct >= 0, 
+#                                   upper_pct + 15, 
+#                                   lower_pct - 22),
+#                 fontface = ifelse(p.value < 0.05, "bold", "plain"),
+#                 vjust    = ifelse(estimate_pct >= 0, 0, 1)),
+#             size = 2.5)+
+#   
+#   facet_wrap(~ term, ncol = 3) +
+#   #scale_fill_brewer(palette = "Dark2") +
+#   scale_fill_manual(values = response_colors) +
+#   labs(x = "", y = "Effect on response
+#        [% change relative to unmanaged baseline]") +
+#   theme_classic(base_size = 8) +
+#   theme(legend.position    = "none",
+#         strip.text         = element_text(size = 8),
+#         strip.background   = element_rect(fill = "white", color = "black", linewidth = 0.6),
+#         axis.text.x        = element_text(angle = 30, hjust = 1),
+#         panel.border       = element_rect(color = "black", fill = NA, linewidth = 0.6),
+#         panel.grid.major.y = element_line(color = "gray90", linewidth = 0.3))
+# 
+# 
+# p_model_response
 
 
 # pair comparisoon between planting present/absent
@@ -3941,13 +3945,13 @@ convert_wb_table <- function(m, terms = c("plant_within",
 }
 
 
-wb_eff    <- convert_wb_table(m_eff_wb)
-wb_rich   <- convert_wb_table(m_rich_wb)
-wb_hgt    <- convert_wb_table(m_hgt_wb)
-wb_cv <- convert_wb_table(m_cv_wb)
+# wb_eff    <- convert_wb_table(m_eff_wb)
+# wb_rich   <- convert_wb_table(m_rich_wb)
+# wb_hgt    <- convert_wb_table(m_hgt_wb)
+# wb_cv <- convert_wb_table(m_cv_wb)
 
-wb_spruce   <- convert_wb_table(m_spruce_sub)
-wb_tolerant <- convert_wb_table(m_tolerant_sub)
+#wb_spruce   <- convert_wb_table(m_spruce_sub)
+#wb_tolerant <- convert_wb_table(m_tolerant_sub)
 
 
 # SAR plot illustration ----------------------------------------
@@ -4516,6 +4520,11 @@ wb_stars <- wb_fig_df %>%
          lab  = ifelse(p_wb < 0.001, "<0.001", formatC(p_wb, format = "f", digits = 3)),
          face = if_else(p_wb < 0.05, "bold", "plain"))
 
+
+wb_p_lab <- wb_stars %>%
+  transmute(response = as.character(response), measure, p_val = p_wb,
+            lab = paste0("p (W = B) = ", ifelse(p_wb < 0.001, "<0.001", formatC(p_wb, format = "f", digits = 3))))
+
 # explicit x range per panel (ratio scale)
 wb_blank <- data.frame(measure = c("Browsing protection", "Browsing protection",
                                    "Planting", "Planting"),
@@ -4943,7 +4952,6 @@ m_bray_dens <- update(fin.models.all_spatial$beta_bray, . ~ . + log1p(dens_ha), 
 
 summary(fin.models.all_spatial$beta_bray)$p.table[c("planting_intensity", "anti_browsing_intensity"), ]
 summary(m_bray_dens)$p.table[c("planting_intensity", "anti_browsing_intensity", "log1p(dens_ha)"), ]
-cor(d_bray_null$obs, d_bray_null$beta_bray_clamped, use = "complete.obs")
 
 
 # G. Drought: share stems vs continuous score -----------------------------------------
@@ -5044,3 +5052,19 @@ p_forest_sc <- ggplot(forest_df, aes(est, y_pos, shape = shape_key)) +
 p_forest_sc
 
 ggsave("outFigsCZ/p_forest_scale.png", p_forest_sc, width = 7, height = 5, dpi = 600, bg = "white")
+
+
+
+
+# export final models
+
+final_models <- list(
+  main = fin.models.mng,
+  sensitivity = c(list(rich_pooled = fin.models.all_spatial$rich),
+                  setNames(cross_int,  paste0("scaleint_", names(cross_int))),
+                  setNames(cross_dens, paste0("dens_",     names(cross_dens))),
+                  list(bray_dens = m_bray_dens, bc_obs = m_bc_obs, bc_exp = m_bc_exp, bc_dev = m_bc_dev,
+                       cwm_gamma = m_cwm_g, cwm_no_spruce = m_cwm_nosp,
+                       wb_hgt = m_hgt_wb, wb_cv = m_cv_wb, wb_eff = m_eff_wb, wb_rich = m_rich_wb,
+                       wb_spruce = m_spruce_sub, wb_tolerant = m_tolerant_sub)))
+saveRDS(final_models, "outModel/final_models_20261222.rds")
