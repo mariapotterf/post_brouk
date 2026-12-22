@@ -1,0 +1,17 @@
+response,measure,p_wb,p_holm
+Mean height [m],Planting,0.4685165579999975,1
+Mean height [m],Browsing protection,0.16083286089511536,1
+CV [%],Planting,0.5972619523612057,1
+CV [%],Browsing protection,0.44601162669953176,1
+Effective species [#],Planting,0.23618949742012138,1
+Effective species [#],Browsing protection,0.9329429265768655,1
+Species richness [#],Planting,0.4280984366588588,1
+Species richness [#],Browsing protection,0.23755873968923732,1
+"More drought-tolerant
+share [%]",Planting,0.6305477439544769,1
+"More drought-tolerant
+share [%]",Browsing protection,0.13520105681309555,1
+"Norway spruce
+share [%]",Planting,7.634207639913657e-4,0.009161049167896389
+"Norway spruce
+share [%]",Browsing protection,0.1154119243604913,1

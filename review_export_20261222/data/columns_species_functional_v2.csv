@@ -1,0 +1,7 @@
+object,column,class,n_NA
+species_functional_v2,species,character,0
+species_functional_v2,drought_tol,numeric,0
+species_functional_v2,shade_tol,numeric,0
+species_functional_v2,n_obs,integer,0
+species_functional_v2,func_group_drought,factor,0
+species_functional_v2,is_top11,logical,0

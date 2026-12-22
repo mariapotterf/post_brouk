@@ -1,0 +1,6 @@
+object,column,class,n_NA
+plot_coords,plot_id,character,0
+plot_coords,x,numeric,0
+plot_coords,y,numeric,0
+plot_coords,elev,numeric,0
+plot_coords,elev_100,numeric,0
